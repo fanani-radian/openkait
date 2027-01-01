@@ -36,6 +36,10 @@ struct Workspace {
     revision: i64,
     active: String,
     profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    threads: Vec<Thread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_thread: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_connection: Option<ModelConnection>,
 }
@@ -53,6 +57,13 @@ struct Profile {
     id: String,
     name: String,
     instruction: String,
+    messages: Vec<Message>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Thread {
+    id: String,
+    profile_id: String,
     messages: Vec<Message>,
 }
 
@@ -208,6 +219,19 @@ async fn save_workspace(
         .any(|profile| profile.id == workspace.active)
     {
         return Err((StatusCode::BAD_REQUEST, "Select a valid agent."));
+    }
+    if !workspace.threads.is_empty()
+        && (!workspace.threads.iter().any(|thread| {
+            Some(&thread.id) == workspace.active_thread.as_ref()
+                && thread.profile_id == workspace.active
+        }) || workspace.threads.iter().any(|thread| {
+            !workspace
+                .profiles
+                .iter()
+                .any(|profile| profile.id == thread.profile_id)
+        }))
+    {
+        return Err((StatusCode::BAD_REQUEST, "Select a valid conversation."));
     }
     tokio::task::spawn_blocking(move || {
         let mut workspace = workspace;

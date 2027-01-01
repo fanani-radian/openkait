@@ -9,12 +9,25 @@
 </head>
 <body>
   <header class="app-bar">
-    <div class="brand">Open<span>KAIT</span></div>
+    <div class="brand-group">
+      <button id="show-activity" type="button" aria-controls="activity" aria-expanded="false">Chats</button>
+      <div class="brand">Open<span>KAIT</span></div>
+    </div>
     <div class="toolbar">
       <button id="show-agents" type="button" disabled>Agents</button>
       <button id="show-model" type="button" disabled>Model setup</button>
     </div>
   </header>
+  <div class="desktop-layout">
+  <aside id="activity" aria-labelledby="activity-title">
+    <div class="activity-header">
+      <h2 id="activity-title">Chats</h2>
+      <button id="new-chat" type="button" disabled>+ New chat</button>
+    </div>
+    <label class="visually-hidden" for="chat-search">Search chats</label>
+    <input id="chat-search" type="search" placeholder="Search chats">
+    <nav id="thread-list" aria-label="Chat list"></nav>
+  </aside>
   <main>
     <div class="chat-heading">
       <h1 id="title">Chat</h1>
@@ -41,7 +54,7 @@
         <button type="button" id="review-tool" class="primary">Review &amp; run</button>
       </div>
     </section>
-    <div id="status" role="status"></div>
+    <div id="status" role="status" tabindex="-1"></div>
     <form id="composer">
       <label class="visually-hidden" for="message">Message</label>
       <textarea id="message" rows="2" placeholder="Write a message…" required disabled></textarea>
@@ -49,6 +62,7 @@
     </form>
     <button type="button" id="folder-shortcut" class="text-button" hidden>Organize PDFs</button>
   </main>
+  </div>
   <dialog id="agents">
     <div class="dialog-heading"><h2>Agents</h2><button type="button" data-close="agents">Close</button></div>
     <nav id="profiles" aria-label="Agents"></nav>
