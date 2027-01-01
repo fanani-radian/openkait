@@ -33,6 +33,14 @@
         </button>
       </div>
     </section>
+    <section id="tool-approval" hidden aria-label="Tool approval">
+      <strong>Organize PDFs</strong>
+      <p class="muted">Review where to read and save copies before the tool runs.</p>
+      <div class="actions">
+        <button type="button" id="decline-tool">Decline</button>
+        <button type="button" id="review-tool" class="primary">Review &amp; run</button>
+      </div>
+    </section>
     <div id="status" role="status"></div>
     <form id="composer">
       <label class="visually-hidden" for="message">Message</label>
@@ -56,6 +64,8 @@
       <label>API key<input id="key" type="password" autocomplete="off" placeholder="If required by your provider"></label>
       <details>
         <summary>Provider settings</summary>
+        <label class="checkbox"><input id="enable-tools" type="checkbox" checked> Allow the model to request tools</label>
+        <p class="muted">Turn this off for models that only support chat.</p>
         <label>Base URL<input id="base" type="url" value="https://api.openai.com/v1" required></label>
         <p class="muted">For Ollama on this computer, use <code>http://127.0.0.1:11434/v1</code>.</p>
       </details>

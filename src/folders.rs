@@ -12,7 +12,7 @@ pub struct Folders {
     paths: Arc<Mutex<Paths>>,
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct Paths {
     pub source: Option<PathBuf>,
     pub output: Option<PathBuf>,
@@ -44,9 +44,9 @@ impl Folders {
 #[derive(Default, Serialize)]
 pub struct Report {
     pub paths: Paths,
-    copied: usize,
-    skipped: usize,
-    failed: usize,
+    pub copied: usize,
+    pub skipped: usize,
+    pub failed: usize,
     examples: Vec<String>,
     errors: Vec<String>,
 }

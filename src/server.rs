@@ -1,3 +1,4 @@
+use crate::agent;
 use crate::folders::{self, Folders};
 use axum::{
     Json, Router,
@@ -21,12 +22,13 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 #[derive(Clone)]
-struct App {
+pub(crate) struct App {
     session: String,
-    folders: Folders,
-    demo_dir: PathBuf,
+    pub(crate) folders: Folders,
+    pub(crate) demo_dir: PathBuf,
+    pub(crate) pending: agent::PendingRuns,
     db: Arc<Mutex<Connection>>,
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -42,6 +44,8 @@ struct Workspace {
 struct ModelConnection {
     base_url: String,
     model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tools: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -56,6 +60,8 @@ struct Profile {
 struct Message {
     role: Role,
     content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_only: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -66,15 +72,15 @@ enum Role {
 }
 
 #[derive(Deserialize)]
-struct Chat {
+pub(crate) struct Chat {
     base_url: String,
-    api_key: String,
+    pub(crate) api_key: String,
     model: String,
     instruction: String,
     messages: Vec<Message>,
 }
 
-type ApiError = (StatusCode, &'static str);
+pub(crate) type ApiError = (StatusCode, &'static str);
 
 pub async fn start(
     path: PathBuf,
@@ -92,6 +98,7 @@ pub async fn start(
     let app = App {
         session: Uuid::new_v4().to_string(),
         folders,
+        pending: Default::default(),
         demo_dir: path.with_file_name("Folder Demo"),
         db: Arc::new(Mutex::new(db)),
         client: reqwest::Client::builder()
@@ -105,6 +112,8 @@ pub async fn start(
     let api = Router::new()
         .route("/api/workspace", get(workspace).put(save_workspace))
         .route("/api/chat", post(chat))
+        .route("/api/agent", post(agent::start))
+        .route("/api/agent/{id}", post(agent::decide))
         .route("/api/folders", get(folder_paths).post(organize_folders))
         .route("/api/folders/sample", post(sample_folders))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorize));
@@ -276,42 +285,77 @@ fn folder_error(error: impl std::fmt::Display) -> ApiError {
     )
 }
 
+impl Chat {
+    pub(crate) fn into_request(
+        self,
+    ) -> Result<(reqwest::Url, String, Vec<serde_json::Value>), ApiError> {
+        let bad_url = (
+            StatusCode::BAD_REQUEST,
+            "Use an HTTPS provider URL or local HTTP.",
+        );
+        let mut endpoint = reqwest::Url::parse(self.base_url.trim()).map_err(|_| bad_url)?;
+        let loopback = matches!(
+            endpoint.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        );
+        if !(endpoint.scheme() == "https" || endpoint.scheme() == "http" && loopback)
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(bad_url);
+        }
+        endpoint
+            .path_segments_mut()
+            .map_err(|_| bad_url)?
+            .pop_if_empty()
+            .extend(["chat", "completions"]);
+        if self.model.trim().is_empty() || self.messages.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "Enter a model and a message."));
+        }
+        let mut messages = vec![json!({"role": "system", "content": self.instruction})];
+        messages.extend(
+            self.messages
+                .into_iter()
+                .filter(|message| message.local_only != Some(true))
+                .map(|message| json!({"role":message.role, "content":message.content})),
+        );
+        Ok((endpoint, self.model.trim().to_owned(), messages))
+    }
+}
+
 async fn chat(State(app): State<App>, Json(chat): Json<Chat>) -> Result<Response, ApiError> {
-    let bad_url = (
-        StatusCode::BAD_REQUEST,
-        "Use an HTTPS provider URL or local HTTP.",
-    );
-    let mut endpoint = reqwest::Url::parse(chat.base_url.trim()).map_err(|_| bad_url)?;
-    let loopback = matches!(
-        endpoint.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]")
-    );
-    if !(endpoint.scheme() == "https" || endpoint.scheme() == "http" && loopback)
-        || endpoint.host_str().is_none()
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-    {
-        return Err(bad_url);
-    }
-    endpoint
-        .path_segments_mut()
-        .map_err(|_| bad_url)?
-        .pop_if_empty()
-        .extend(["chat", "completions"]);
-    if chat.model.trim().is_empty() || chat.messages.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Enter a model and a message."));
-    }
-    let mut messages = vec![json!({"role": "system", "content": chat.instruction})];
-    messages.extend(chat.messages.into_iter().map(|message| json!(message)));
-    let mut request = app.client.post(endpoint).json(&json!({
-        "model": chat.model.trim(),
-        "messages": messages,
-        "stream": true
-    }));
-    if !chat.api_key.trim().is_empty() {
-        request = request.bearer_auth(chat.api_key.trim());
+    let api_key = chat.api_key.clone();
+    let (endpoint, model, messages) = chat.into_request()?;
+    let provider = provider(
+        &app.client,
+        endpoint,
+        &api_key,
+        json!({
+            "model": model,
+            "messages": messages,
+            "stream": true
+        }),
+    )
+    .await?;
+    Ok((
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(provider.bytes_stream()),
+    )
+        .into_response())
+}
+
+pub(crate) async fn provider(
+    client: &reqwest::Client,
+    endpoint: reqwest::Url,
+    api_key: &str,
+    body: serde_json::Value,
+) -> Result<reqwest::Response, ApiError> {
+    let mut request = client.post(endpoint).json(&body);
+    if !api_key.trim().is_empty() {
+        request = request.bearer_auth(api_key.trim());
     }
     let provider = request.send().await.map_err(|_| {
         (
@@ -351,11 +395,7 @@ async fn chat(State(app): State<App>, Json(chat): Json<Chat>) -> Result<Response
             "The provider did not return a chat stream.",
         ));
     }
-    Ok((
-        [(header::CONTENT_TYPE, "text/event-stream")],
-        Body::from_stream(provider.bytes_stream()),
-    )
-        .into_response())
+    Ok(provider)
 }
 
 #[cfg(test)]

@@ -28,7 +28,11 @@ async function api(path, method = "GET", body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 401) throw new Error("Open this workspace from the OpenKAIT app.");
-  if (!response.ok) throw new Error((await response.text()) || "The request failed.");
+  if (!response.ok) {
+    const error = new Error((await response.text()) || "The request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return response;
 }
 
@@ -126,10 +130,11 @@ element("show-chat").addEventListener("click", () => {
 element("model-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const model = element("model").value.trim();
+  const tools = element("enable-tools").checked;
   const base_url = element("base").value.trim();
   if (!model || !base_url) return;
   const previous = workspace.model_connection;
-  workspace.model_connection = { base_url, model };
+  workspace.model_connection = { base_url, model, tools };
   element("provider").close();
   setBusy(true);
   status("");
@@ -171,7 +176,7 @@ element("profile-form").addEventListener("submit", async (event) => {
   }
 });
 
-async function readChat(response, onText) {
+async function readChat(response, onText, onReceipt) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -193,8 +198,14 @@ async function readChat(response, onText) {
           break;
         }
         const event = JSON.parse(data);
-        if (event.error) throw new Error("The provider returned an error during generation.");
-        const text = event.choices?.[0]?.delta?.content;
+        if (event.error) throw new Error(typeof event.error === "string" ? event.error : "The provider returned an error during generation.");
+        if (event.approval) return event.approval;
+        if (event.done) {
+          completed = true;
+          break;
+        }
+        if (event.report || event.receipt) onReceipt(event.report, event.receipt);
+        const text = event.text ?? event.choices?.[0]?.delta?.content;
         if (typeof text === "string" && text) onText(text);
       }
     }
@@ -218,39 +229,93 @@ element("composer").addEventListener("submit", async (event) => {
   }
   const profile = active();
   const messages = [...profile.messages, { role: "user", content }];
-  const answer = { role: "assistant", content: "" };
+  let answer = "";
+  let hasToolReceipt = false;
+  const addReply = () => {
+    if (answer.trim()) messages.push({ role: "assistant", content: answer });
+    answer = "";
+  };
+  const onText = (text) => {
+    answer += text;
+    renderMessages([...messages, { role: "assistant", content: answer }]);
+  };
+  const onReceipt = (report, message) => {
+    hasToolReceipt = true;
+    const content = report
+      ? [summarizeFolders(report), "Saved to " + report.paths.output, ...report.examples, ...report.errors].join("\n")
+      : message;
+    messages.push({ role: "assistant", content, local_only: true });
+    renderMessages(messages);
+  };
   setBusy(true);
   status("Generating…");
   renderMessages(messages);
   try {
-    const response = await api("/api/chat", "POST", {
+    const api_key = element("key").value;
+    const useTools = element("enable-tools").checked;
+    let response = await api(useTools ? "/api/agent" : "/api/chat", "POST", {
       base_url: base,
       model,
-      api_key: element("key").value,
+      api_key,
       instruction: profile.instruction,
       messages,
     });
-    await readChat(response, (text) => {
-      answer.content += text;
-      renderMessages([...messages, answer]);
-    });
-    if (!answer.content) throw new Error("The model did not return a text reply.");
-    profile.messages = [...messages, answer];
-    input.value = "";
-    try {
-      await save();
+    let approval;
+    while ((approval = await readChat(response, onText, onReceipt))) {
+      addReply();
+      renderMessages(messages);
       status("");
-    } catch (error) {
-      status("Reply is visible but could not be saved. " + error.message);
+      for (;;) {
+        const decision = await confirmTool();
+        status(decision.action === "decline" ? "Generating…" : "Running PDF organizer…");
+        try {
+          response = await api("/api/agent/" + encodeURIComponent(approval), "POST", { ...decision, api_key });
+          break;
+        } catch (error) {
+          if (error.status !== 409) throw error;
+          status(error.message);
+        }
+      }
     }
+    addReply();
+    if (!hasToolReceipt && messages.at(-1).role !== "assistant") throw new Error("The model did not return a text reply.");
+    await persistChat();
+    status("");
   } catch (error) {
+    if (hasToolReceipt) {
+      await persistChat().catch(() => {});
+    }
     renderMessages(profile.messages);
     status(error.message);
   } finally {
     setBusy(false);
     input.focus();
   }
+
+  async function persistChat() {
+    profile.messages = messages;
+    input.value = "";
+    await save();
+  }
 });
+
+let approveTool;
+function confirmTool() {
+  element("tool-approval").hidden = false;
+  element("review-tool").focus();
+  return new Promise((resolve) => { approveTool = resolve; });
+}
+
+function answerTool(decision) {
+  const resolve = approveTool;
+  approveTool = undefined;
+  element("tool-approval").hidden = true;
+  if (element("folder-demo").open) element("folder-demo").close();
+  resolve(decision);
+}
+
+element("review-tool").addEventListener("click", () => openFolders(true));
+element("decline-tool").addEventListener("click", () => answerTool({ action: "decline" }));
 
 async function initialize() {
   setBusy(true);
@@ -260,6 +325,7 @@ async function initialize() {
     if (workspace.model_connection) {
       element("base").value = workspace.model_connection.base_url;
       element("model").value = workspace.model_connection.model;
+      element("enable-tools").checked = workspace.model_connection.tools !== false;
     }
     setBusy(false);
     render();
@@ -298,14 +364,21 @@ async function refreshFolders() {
   }
 }
 
+let folderApproval = false;
+function openFolders(forApproval = false) {
+  folderApproval = forApproval;
+  folderStatus("");
+  element("folder-result").hidden = true;
+  element("folder-sample").textContent = forApproval ? "Run with sample files" : "Try with sample files";
+  element("folder-run").textContent = forApproval ? "Run with selected folders" : "Organize my PDFs";
+  element("folder-demo").showModal();
+  if (canPickFolders && !folderBusy) {
+    setFolderBusy(true);
+    refreshFolders();
+  }
+}
 for (const id of ["show-folders", "folder-shortcut"]) {
-  element(id).addEventListener("click", () => {
-    element("folder-demo").showModal();
-    if (canPickFolders && !folderBusy) {
-      setFolderBusy(true);
-      refreshFolders();
-    }
-  });
+  element(id).addEventListener("click", () => openFolders());
 }
 if (canPickFolders) {
   element("folder-options").hidden = false;
@@ -331,22 +404,30 @@ function listInto(id, lines) {
   }
 }
 
+function summarizeFolders(report) {
+  const counts = [];
+  if (report.copied) counts.push(report.copied + (report.copied === 1 ? " PDF copied" : " PDFs copied"));
+  if (report.skipped) counts.push(report.skipped + " skipped because the output already exists");
+  if (report.failed) counts.push(report.failed + " could not be copied");
+  return counts.length ? counts.join(" · ") : "No PDFs found in this folder.";
+}
+
 async function organize(sample) {
+  if (folderApproval) {
+    answerTool(sample ? { action: "sample" } : { action: "organize", paths: folderPaths });
+    return;
+  }
   setFolderBusy(true);
   folderStatus(sample ? "Creating and organizing sample PDFs…" : "Organizing PDFs…");
   element("folder-result").hidden = true;
   try {
     const response = await api(sample ? "/api/folders/sample" : "/api/folders", "POST");
     const report = await response.json();
-    const counts = [];
-    if (report.copied) counts.push(report.copied + (report.copied === 1 ? " PDF copied" : " PDFs copied"));
-    if (report.skipped) counts.push(report.skipped + " skipped because the output already exists");
-    if (report.failed) counts.push(report.failed + " could not be copied");
-    folderStatus(counts.length ? counts.join(" · ") : "No PDFs found in this folder.");
+    folderStatus(summarizeFolders(report));
     element("folder-destination").textContent = report.paths.output;
     listInto("folder-files", report.examples);
     listInto("folder-errors", report.errors);
-    element("folder-result").hidden = counts.length === 0;
+    element("folder-result").hidden = !(report.copied || report.skipped || report.failed);
   } catch (error) {
     folderStatus(error.message);
   } finally {
