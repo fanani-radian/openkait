@@ -68,7 +68,7 @@ pub fn sample(root: &Path) -> io::Result<Report> {
         fs::write(inbox.join(name), include_bytes!("../ui/sample.pdf"))?;
     }
     let report = organize(&inbox, &archive)?;
-    session.keep();
+    let _ = session.keep();
     Ok(report)
 }
 
