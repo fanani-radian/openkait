@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Starting OpenKAIT</title>
+  <style>
+    :root { color-scheme: dark; background: #0f1816; color: #eff8f0; font-family: "Segoe UI", system-ui, sans-serif; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+    main { width: min(360px, calc(100% - 48px)); text-align: center; }
+    .mark { width: 70px; aspect-ratio: 1; margin: 0 auto 20px; position: relative; }
+    .mark::before, .mark::after { content: ""; position: absolute; width: 36px; height: 22px; border: 3px solid #bdf198; border-radius: 14px; transform: rotate(-42deg); }
+    .mark::before { top: 16px; left: 4px; animation: upper 1.6s ease-in-out infinite; }
+    .mark::after { top: 30px; left: 26px; animation: lower 1.6s ease-in-out infinite; }
+    h1 { font-size: 34px; margin: 0; letter-spacing: -.045em; }
+    h1 span { color: #bdf198; }
+    p { color: #adc1b7; min-height: 24px; margin: 14px 0 20px; }
+    .track { height: 4px; border-radius: 2px; background: #283c34; margin: 0 auto; width: min(230px, 100%); overflow: hidden; }
+    .fill { height: 100%; width: 28%; background: #bdf198; transition: width .3s ease; }
+    [data-phase="workspace"] .fill { width: 68%; }
+    [data-phase="ready"] .fill { width: 100%; }
+    [data-phase="failed"] .fill { width: 100%; background: #ffbf9a; }
+    [data-phase="failed"] .mark::before, [data-phase="failed"] .mark::after,
+    [data-phase="ready"] .mark::before, [data-phase="ready"] .mark::after { animation: none; }
+    button { margin-top: 22px; padding: 9px 20px; color: #142417; background: #bdf198; border: 0; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; }
+    @keyframes upper { 50% { transform: translate(3px, 2px) rotate(-42deg); } }
+    @keyframes lower { 50% { transform: translate(-3px, -2px) rotate(-42deg); } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main data-phase="start">
+    <div class="mark" aria-hidden="true"></div>
+    <h1>Open<span>KAIT</span></h1>
+    <p role="status" id="phase">Starting local server…</p>
+    <div class="track" aria-hidden="true"><div class="fill"></div></div>
+    <button type="button" id="retry" hidden>Retry</button>
+  </main>
+  <script>
+    const statuses = {
+      start: "Starting local server…",
+      workspace: "Opening your workspace…",
+      ready: "Ready",
+      failed: "OpenKAIT could not open the workspace."
+    };
+    const retry = document.getElementById("retry");
+    window.openKaitSetup = (phase) => {
+      document.querySelector("main").dataset.phase = phase;
+      document.getElementById("phase").textContent = statuses[phase];
+      retry.hidden = phase !== "failed";
+      if (phase === "failed") retry.focus();
+    };
+    retry.addEventListener("click", () => {
+      window.openKaitSetup("start");
+      window.ipc.postMessage(JSON.stringify({ command: "start", token: "__STARTUP_TOKEN__" }));
+    });
+  </script>
+</body>
+</html>

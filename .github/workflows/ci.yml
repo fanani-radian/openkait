@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: node --check ui/app.js
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked --release
+      - name: Launch the Windows app
+        shell: pwsh
+        run: |
+          $env:OPENKAIT_DATA_DIR = Join-Path $env:RUNNER_TEMP "OpenKAIT startup smoke"
+          $log = Join-Path $env:RUNNER_TEMP "openkait-startup.log"
+          $app = Start-Process target/release/openkait.exe -ArgumentList "--smoke-test" -PassThru -RedirectStandardError $log
+          try {
+            $database = Join-Path $env:OPENKAIT_DATA_DIR "workspace.sqlite3"
+            if (!$app.WaitForExit(40000)) {
+              throw "OpenKAIT did not confirm a loaded chat workspace (database: $(Test-Path $database))."
+            }
+            if ($app.ExitCode -ne 0 -or !(Test-Path $database)) {
+              throw "OpenKAIT workspace startup failed (exit: $($app.ExitCode), database: $(Test-Path $database))."
+            }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+            Get-Content $log
+          }
+      - run: python scripts/dependency_notices.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenKAIT-Windows-x64
+          path: |
+            target/release/openkait.exe
+            LICENSE
+            THIRD_PARTY_NOTICES.txt
+          if-no-files-found: error
