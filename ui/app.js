@@ -40,7 +40,7 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "base", "model", "key"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
@@ -65,6 +65,7 @@ function render() {
       status("");
       try {
         await save();
+        element("agents").close();
       } catch (error) {
         workspace.active = before;
         status(error.message);
@@ -81,14 +82,8 @@ function render() {
 function renderMessages(messages) {
   const list = element("messages");
   list.replaceChildren();
-  if (messages.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = active().id === "sales"
-      ? "Paste a sales inquiry to summarize it and draft a follow-up."
-      : "Send a message to start a conversation.";
-    list.append(empty);
-  }
+  element("welcome").hidden = messages.length > 0;
+  element("folder-shortcut").hidden = messages.length === 0;
   for (const message of messages) {
     const card = document.createElement("article");
     card.className = message.role;
@@ -107,9 +102,47 @@ function openEditor(profile) {
   element("editor").showModal();
 }
 
-element("new").addEventListener("click", () => openEditor());
-element("edit").addEventListener("click", () => openEditor(active()));
-element("cancel").addEventListener("click", () => element("editor").close());
+for (const button of document.querySelectorAll("[data-close]")) {
+  button.addEventListener("click", () => element(button.dataset.close).close());
+}
+element("show-agents").addEventListener("click", () => element("agents").showModal());
+for (const id of ["new", "edit"]) {
+  element(id).addEventListener("click", () => {
+    element("agents").close();
+    openEditor(id === "edit" ? active() : undefined);
+  });
+}
+
+function showModel() {
+  element("provider").showModal();
+  element("model").focus();
+}
+
+element("show-model").addEventListener("click", showModel);
+element("show-chat").addEventListener("click", () => {
+  if (element("model").value.trim()) element("message").focus();
+  else showModel();
+});
+element("model-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const model = element("model").value.trim();
+  const base_url = element("base").value.trim();
+  if (!model || !base_url) return;
+  const previous = workspace.model_connection;
+  workspace.model_connection = { base_url, model };
+  element("provider").close();
+  setBusy(true);
+  status("");
+  try {
+    await save();
+  } catch (error) {
+    workspace.model_connection = previous;
+    status(error.message);
+  } finally {
+    setBusy(false);
+    element("message").focus();
+  }
+});
 element("profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = element("name").value.trim();
@@ -118,7 +151,7 @@ element("profile-form").addEventListener("submit", async (event) => {
   const previous = workspace;
   const profile = { id: crypto.randomUUID(), messages: [], ...editing, name, instruction };
   workspace = {
-    revision: previous.revision,
+    ...previous,
     active: profile.id,
     profiles: editing
       ? workspace.profiles.map((item) => item.id === profile.id ? profile : item)
@@ -180,9 +213,7 @@ element("composer").addEventListener("submit", async (event) => {
   const model = element("model").value.trim();
   if (!content) return;
   if (!base || !model) {
-    element("provider").open = true;
-    (base ? element("model") : element("base")).focus();
-    status("Set a base URL and model to start chatting.");
+    showModel();
     return;
   }
   const profile = active();
@@ -226,6 +257,10 @@ async function initialize() {
   try {
     const response = await api("/api/workspace");
     workspace = (await response.json()) || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] };
+    if (workspace.model_connection) {
+      element("base").value = workspace.model_connection.base_url;
+      element("model").value = workspace.model_connection.model;
+    }
     setBusy(false);
     render();
   } catch (error) {
@@ -233,3 +268,90 @@ async function initialize() {
   }
 }
 initialize();
+
+let folderPaths = {};
+const canPickFolders = typeof window.ipc?.postMessage === "function";
+let folderBusy = false;
+function setFolderBusy(value) {
+  folderBusy = value;
+  element("folder-sample").disabled = value;
+  element("folder-run").disabled = value || !folderPaths.source || !folderPaths.output;
+  for (const button of document.querySelectorAll("[data-pick]")) {
+    button.disabled = value;
+  }
+}
+
+function folderStatus(message) {
+  element("folder-status").textContent = message;
+}
+
+async function refreshFolders() {
+  try {
+    folderPaths = await (await api("/api/folders")).json();
+    element("folder-source").textContent = folderPaths.source || "Choose your input folder";
+    element("folder-output").textContent = folderPaths.output || "Choose where to save copies";
+  } catch (error) {
+    folderStatus(error.message);
+  } finally {
+    setFolderBusy(false);
+  }
+}
+
+for (const id of ["show-folders", "folder-shortcut"]) {
+  element(id).addEventListener("click", () => {
+    element("folder-demo").showModal();
+    if (canPickFolders && !folderBusy) {
+      setFolderBusy(true);
+      refreshFolders();
+    }
+  });
+}
+if (canPickFolders) {
+  element("folder-options").hidden = false;
+  element("folder-run").hidden = false;
+  for (const button of document.querySelectorAll("[data-pick]")) {
+    button.addEventListener("click", () => {
+      setFolderBusy(true);
+      folderStatus("");
+      element("folder-result").hidden = true;
+      window.ipc.postMessage(JSON.stringify({ command: "pick_folder", token, slot: button.dataset.pick }));
+    });
+  }
+  window.addEventListener("openkait-folder-picked", refreshFolders);
+}
+
+function listInto(id, lines) {
+  const list = element(id);
+  list.replaceChildren();
+  for (const line of lines) {
+    const entry = document.createElement("li");
+    entry.textContent = line;
+    list.append(entry);
+  }
+}
+
+async function organize(sample) {
+  setFolderBusy(true);
+  folderStatus(sample ? "Creating and organizing sample PDFs…" : "Organizing PDFs…");
+  element("folder-result").hidden = true;
+  try {
+    const response = await api(sample ? "/api/folders/sample" : "/api/folders", "POST");
+    const report = await response.json();
+    const counts = [];
+    if (report.copied) counts.push(report.copied + (report.copied === 1 ? " PDF copied" : " PDFs copied"));
+    if (report.skipped) counts.push(report.skipped + " skipped because the output already exists");
+    if (report.failed) counts.push(report.failed + " could not be copied");
+    folderStatus(counts.length ? counts.join(" · ") : "No PDFs found in this folder.");
+    element("folder-destination").textContent = report.paths.output;
+    listInto("folder-files", report.examples);
+    listInto("folder-errors", report.errors);
+    element("folder-result").hidden = counts.length === 0;
+  } catch (error) {
+    folderStatus(error.message);
+  } finally {
+    setFolderBusy(false);
+  }
+}
+
+element("folder-sample").addEventListener("click", () => organize(true));
+element("folder-run").addEventListener("click", () => organize(false));

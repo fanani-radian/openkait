@@ -1,3 +1,4 @@
+use crate::folders::{self, Folders};
 use axum::{
     Json, Router,
     body::Body,
@@ -22,6 +23,8 @@ use uuid::Uuid;
 #[derive(Clone)]
 struct App {
     session: String,
+    folders: Folders,
+    demo_dir: PathBuf,
     db: Arc<Mutex<Connection>>,
     client: reqwest::Client,
 }
@@ -31,6 +34,14 @@ struct Workspace {
     revision: i64,
     active: String,
     profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_connection: Option<ModelConnection>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ModelConnection {
+    base_url: String,
+    model: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -65,8 +76,11 @@ struct Chat {
 
 type ApiError = (StatusCode, &'static str);
 
-pub async fn start(path: PathBuf) -> Result<(TcpListener, Router, String), Box<dyn Error>> {
-    let db = Connection::open(path)?;
+pub async fn start(
+    path: PathBuf,
+    folders: Folders,
+) -> Result<(TcpListener, Router, String), Box<dyn Error + Send + Sync>> {
+    let db = Connection::open(&path)?;
     db.execute_batch(
         "PRAGMA busy_timeout = 5000;
          CREATE TABLE IF NOT EXISTS workspace (
@@ -77,6 +91,8 @@ pub async fn start(path: PathBuf) -> Result<(TcpListener, Router, String), Box<d
     )?;
     let app = App {
         session: Uuid::new_v4().to_string(),
+        folders,
+        demo_dir: path.with_file_name("Folder Demo"),
         db: Arc::new(Mutex::new(db)),
         client: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -89,6 +105,8 @@ pub async fn start(path: PathBuf) -> Result<(TcpListener, Router, String), Box<d
     let api = Router::new()
         .route("/api/workspace", get(workspace).put(save_workspace))
         .route("/api/chat", post(chat))
+        .route("/api/folders", get(folder_paths).post(organize_folders))
+        .route("/api/folders/sample", post(sample_folders))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorize));
     let router = Router::new()
         .route(
@@ -217,6 +235,47 @@ async fn save_workspace(
     .map_err(database_error)?
 }
 
+async fn folder_paths(State(app): State<App>) -> Json<folders::Paths> {
+    Json(app.folders.paths())
+}
+
+async fn organize_folders(State(app): State<App>) -> Result<Json<folders::Report>, ApiError> {
+    let paths = app.folders.paths();
+    let (Some(source), Some(output)) = (paths.source, paths.output) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Choose an input and output folder.",
+        ));
+    };
+    tokio::task::spawn_blocking(move || folders::organize(&source, &output))
+        .await
+        .map_err(folder_error)?
+        .map(Json)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                (StatusCode::BAD_REQUEST, "Choose two different folders.")
+            } else {
+                folder_error(error)
+            }
+        })
+}
+
+async fn sample_folders(State(app): State<App>) -> Result<Json<folders::Report>, ApiError> {
+    tokio::task::spawn_blocking(move || folders::sample(&app.demo_dir))
+        .await
+        .map_err(folder_error)?
+        .map(Json)
+        .map_err(folder_error)
+}
+
+fn folder_error(error: impl std::fmt::Display) -> ApiError {
+    eprintln!("Folder organizer: {error}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Could not read or write the folder. Check its permissions.",
+    )
+}
+
 async fn chat(State(app): State<App>, Json(chat): Json<Chat>) -> Result<Response, ApiError> {
     let bad_url = (
         StatusCode::BAD_REQUEST,
@@ -305,7 +364,9 @@ mod tests {
 
     #[tokio::test]
     async fn workspace_requires_a_session_and_rejects_stale_saves() {
-        let (listener, router, url) = start(PathBuf::from(":memory:")).await.unwrap();
+        let (listener, router, url) = start(PathBuf::from(":memory:"), Folders::default())
+            .await
+            .unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let (origin, token) = url.split_once('#').unwrap();
         let endpoint = format!("{origin}api/workspace");

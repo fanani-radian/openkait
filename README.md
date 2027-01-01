@@ -6,11 +6,11 @@ Build, run, and share your own AI agents. OpenKAIT is a self-hosted, MIT-license
 
 Download the Windows build artifact from a successful GitHub Actions run, extract the ZIP, and open `openkait.exe`. The app uses Microsoft Edge WebView2. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if Windows does not already have it.
 
-1. Open **Model connection**. Enter an OpenAI-compatible base URL, a model ID, and an API key if the provider requires one. For Ollama, use `http://127.0.0.1:11434/v1` and the name of an installed model.
-2. Start with **Sales Admin** or create a profile with your own instructions.
-3. Paste a sales inquiry to get a summary and draft reply for review.
+OpenKAIT starts a local server and opens your workspace. Choose **Organize PDFs** to try it without a model or API key. **Try with sample files** creates three sample PDFs and shows the copies grouped by modification month. To try your own files, choose an input folder and a separate output folder, then click **Organize my PDFs**. The job runs once per click. It keeps the originals and skips any output files that already exist.
 
-OpenKAIT runs its server on the local computer while the app is open. Profiles and completed chats are saved in `%LOCALAPPDATA%\OpenKAIT\workspace.sqlite3`. The API key stays in the current window and is sent to the configured model provider with each chat request. Hosted model providers can incur usage charges.
+To chat, open **Model setup** and enter your model ID and an API key if your provider requires one. The default base URL is OpenAI. For Ollama, open **Provider settings** and use `http://127.0.0.1:11434/v1` and the name of an installed model. Use **Agents** to switch profiles or edit their instructions.
+
+Profiles, model connection settings, and completed chats are saved in `%LOCALAPPDATA%\OpenKAIT\workspace.sqlite3`. The API key stays in the current window and is sent to the configured model provider with each chat request. Hosted model providers can incur usage charges.
 
 ## Development
 

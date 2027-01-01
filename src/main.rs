@@ -1,11 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod desktop;
+mod folders;
 mod server;
 
 use std::{error::Error, path::PathBuf};
 use tokio::runtime::Runtime;
 
-fn data_path() -> Result<PathBuf, Box<dyn Error>> {
+fn data_path() -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
     let directory = if let Some(path) = std::env::var_os("OPENKAIT_DATA_DIR") {
         PathBuf::from(path)
     } else if cfg!(windows) {
@@ -23,68 +26,25 @@ fn data_path() -> Result<PathBuf, Box<dyn Error>> {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let runtime = Runtime::new()?;
-    let (listener, app, url) = runtime.block_on(server::start(data_path()?))?;
-    let headless = !cfg!(windows) || std::env::args().any(|arg| arg == "--headless");
-
-    if headless {
-        println!("OpenKAIT: {url}");
-        runtime.block_on(async {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = tokio::signal::ctrl_c().await;
-                })
-                .await
-        })?;
-        return Ok(());
-    }
 
     #[cfg(windows)]
-    {
-        runtime.spawn(async move {
-            if let Err(error) = axum::serve(listener, app).await {
-                eprintln!("{error}");
-            }
-        });
-        desktop(url)?;
+    if !std::env::args().any(|argument| argument == "--headless") {
+        return desktop::run(runtime);
     }
 
+    let path = data_path().map_err(|error| -> Box<dyn Error> { error })?;
+    let (listener, app, url) = runtime
+        .block_on(server::start(path, Default::default()))
+        .map_err(|error| -> Box<dyn Error> { error })?;
+    println!("OpenKAIT: {url}");
+    runtime.block_on(async {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await
+    })?;
     Ok(())
-}
-
-#[cfg(windows)]
-fn desktop(url: String) -> Result<(), Box<dyn Error>> {
-    use tao::{
-        dpi::LogicalSize,
-        event::{Event, WindowEvent},
-        event_loop::{ControlFlow, EventLoop},
-        window::WindowBuilder,
-    };
-    use wry::WebViewBuilder;
-
-    let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
-        .with_title("OpenKAIT")
-        .with_inner_size(LogicalSize::new(1120.0, 760.0))
-        .with_min_inner_size(LogicalSize::new(360.0, 480.0))
-        .build(&event_loop)?;
-    let origin = url.split('#').next().unwrap_or(&url).to_owned();
-    let initial_url = url.clone();
-    let webview = WebViewBuilder::new()
-        .with_url(&url)
-        .with_navigation_handler(move |target| target == origin || target == initial_url)
-        .build(&window)?;
-
-    event_loop.run(move |event, _, control| {
-        let _keep_alive = (&webview, &window);
-        *control = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control = ControlFlow::Exit;
-        }
-    });
 }
 
 fn main() -> Result<(), Box<dyn Error>> {

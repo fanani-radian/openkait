@@ -23,6 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --locked --release
+      - name: Launch the Windows app
+        shell: pwsh
+        run: |
+          $env:OPENKAIT_DATA_DIR = Join-Path $env:RUNNER_TEMP "OpenKAIT startup smoke"
+          $app = Start-Process target/release/openkait.exe -PassThru
+          try {
+            $database = Join-Path $env:OPENKAIT_DATA_DIR "workspace.sqlite3"
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "OpenKAIT exited during setup." }
+              if ($app.MainWindowHandle -ne 0 -and (Test-Path $database)) { break }
+              Start-Sleep -Milliseconds 250
+            } while ((Get-Date) -lt $deadline)
+            if ($app.MainWindowHandle -eq 0 -or !(Test-Path $database)) {
+              throw "OpenKAIT did not open its window and initialize the workspace."
+            }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
       - run: python scripts/dependency_notices.py
       - uses: actions/upload-artifact@v4
         with:
