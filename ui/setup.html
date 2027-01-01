@@ -45,25 +45,16 @@
       failed: "OpenKAIT could not open the workspace."
     };
     const retry = document.getElementById("retry");
-    const send = (command) => window.ipc.postMessage(JSON.stringify({ command, token: "__STARTUP_TOKEN__" }));
-    let started;
     window.openKaitSetup = (phase) => {
       document.querySelector("main").dataset.phase = phase;
       document.getElementById("phase").textContent = statuses[phase];
       retry.hidden = phase !== "failed";
       if (phase === "failed") retry.focus();
-      if (phase === "ready") {
-        const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        setTimeout(() => send("open_workspace"), reducedMotion ? 0 : Math.max(180, 550 - (performance.now() - started)));
-      }
     };
-    function start() {
-      started = performance.now();
+    retry.addEventListener("click", () => {
       window.openKaitSetup("start");
-      requestAnimationFrame(() => requestAnimationFrame(() => send("start")));
-    }
-    retry.addEventListener("click", start);
-    start();
+      window.ipc.postMessage(JSON.stringify({ command: "start", token: "__STARTUP_TOKEN__" }));
+    });
   </script>
 </body>
 </html>

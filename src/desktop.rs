@@ -10,12 +10,12 @@ use std::{
 };
 use tao::{
     dpi::LogicalSize,
-    event::{Event, WindowEvent},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
 use tokio::runtime::Runtime;
-use wry::{NewWindowResponse, WebViewBuilder};
+use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 #[derive(Deserialize)]
 struct Request {
@@ -28,12 +28,13 @@ struct Request {
 #[serde(tag = "command", rename_all = "snake_case")]
 enum Command {
     Start,
-    OpenWorkspace,
     PickFolder { slot: Slot },
 }
 
 enum DesktopEvent {
     Command(Request),
+    SplashLoaded,
+    OpenWorkspace,
     OpeningWorkspace,
     Started(String),
     Failed,
@@ -50,6 +51,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
     let startup = include_str!("../ui/setup.html").replace("__STARTUP_TOKEN__", &startup_token);
     let proxy = event_loop.create_proxy();
     let ipc = proxy.clone();
+    let loading = proxy.clone();
     let workspace_url = Arc::new(Mutex::new(None::<String>));
     let navigation = Arc::clone(&workspace_url);
     let webview = WebViewBuilder::new()
@@ -67,6 +69,11 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                     target == url || url.split_once('#').is_some_and(|(home, _)| target == home)
                 })
         })
+        .with_on_page_load_handler(move |event, url| {
+            if matches!(event, PageLoadEvent::Finished) && url == "about:blank" {
+                let _ = loading.send_event(DesktopEvent::SplashLoaded);
+            }
+        })
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_ipc_handler(move |request| {
             if let Ok(message) = serde_json::from_str::<Request>(request.body()) {
@@ -77,6 +84,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
     let folders = Folders::default();
     let mut starting = false;
     let mut opened = false;
+    let mut phase = "start";
 
     event_loop.run(move |event, _, control| {
         *control = ControlFlow::Wait;
@@ -87,14 +95,25 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
             } => {
                 *control = ControlFlow::Exit;
             }
+            Event::NewEvents(StartCause::Init) => {
+                let _ = proxy.send_event(DesktopEvent::Command(Request {
+                    token: startup_token.clone(),
+                    command: Command::Start,
+                }));
+            }
+            Event::UserEvent(DesktopEvent::SplashLoaded) if !opened => {
+                let _ = webview.evaluate_script(&format!("window.openKaitSetup?.('{phase}')"));
+            }
             Event::UserEvent(DesktopEvent::Command(Request { token, command })) => match command {
                 Command::Start if token == startup_token && !starting && !opened => {
                     let ready = workspace_url.lock().expect("workspace URL").is_some();
                     if ready {
-                        let _ = webview.evaluate_script("window.openKaitSetup('ready')");
+                        let _ = proxy.send_event(DesktopEvent::OpenWorkspace);
                         return;
                     }
                     starting = true;
+                    phase = "start";
+                    let _ = webview.evaluate_script("window.openKaitSetup?.('start')");
                     let proxy = proxy.clone();
                     let folders = folders.clone();
                     runtime.spawn(async move {
@@ -120,15 +139,6 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                             }
                         }
                     });
-                }
-                Command::OpenWorkspace if token == startup_token && !opened => {
-                    let url = workspace_url.lock().expect("workspace URL").clone();
-                    if let Some(url) = url {
-                        opened = webview.load_url(&url).is_ok();
-                        if !opened {
-                            let _ = webview.evaluate_script("window.openKaitSetup('failed')");
-                        }
-                    }
                 }
                 Command::PickFolder { slot } if opened => {
                     let authenticated = workspace_url
@@ -158,16 +168,34 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                 _ => {}
             },
             Event::UserEvent(DesktopEvent::OpeningWorkspace) => {
-                let _ = webview.evaluate_script("window.openKaitSetup('workspace')");
+                phase = "workspace";
+                let _ = webview.evaluate_script("window.openKaitSetup?.('workspace')");
             }
             Event::UserEvent(DesktopEvent::Started(url)) => {
                 starting = false;
+                phase = "ready";
                 *workspace_url.lock().expect("workspace URL") = Some(url);
-                let _ = webview.evaluate_script("window.openKaitSetup('ready')");
+                let _ = webview.evaluate_script("window.openKaitSetup?.('ready')");
+                let advance = proxy.clone();
+                runtime.spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    let _ = advance.send_event(DesktopEvent::OpenWorkspace);
+                });
+            }
+            Event::UserEvent(DesktopEvent::OpenWorkspace) if !opened => {
+                let url = workspace_url.lock().expect("workspace URL").clone();
+                if let Some(url) = url {
+                    opened = webview.load_url(&url).is_ok();
+                    if !opened {
+                        phase = "failed";
+                        let _ = webview.evaluate_script("window.openKaitSetup?.('failed')");
+                    }
+                }
             }
             Event::UserEvent(DesktopEvent::Failed) => {
                 starting = false;
-                let _ = webview.evaluate_script("window.openKaitSetup('failed')");
+                phase = "failed";
+                let _ = webview.evaluate_script("window.openKaitSetup?.('failed')");
             }
             _ => {}
         }
