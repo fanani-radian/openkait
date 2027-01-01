@@ -10,6 +10,12 @@ OpenKAIT starts a local server and opens your workspace. Choose **Organize PDFs*
 
 To chat, open **Model setup** and enter your model ID and an API key if your provider requires one. The default base URL is OpenAI. For Ollama, open **Provider settings** and use `http://127.0.0.1:11434/v1` and the name of an installed model. Use **Agents** to switch profiles or edit their instructions.
 
+### Use tools from chat
+
+With a model that supports function calling, ask **“Organize some sample PDFs.”** Select **Review & run** and choose sample files or select your own folders in the Windows app. The tool runs after your approval, and its results show up in chat. You can also decline.
+
+Models without function calling can still chat. Turn off **Allow the model to request tools** under **Model setup → Provider settings**.
+
 Profiles, model connection settings, and completed chats are saved in `%LOCALAPPDATA%\OpenKAIT\workspace.sqlite3`. The API key stays in the current window and is sent to the configured model provider with each chat request. Hosted model providers can incur usage charges.
 
 ## Development
