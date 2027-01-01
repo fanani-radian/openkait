@@ -1,0 +1,4 @@
+/target/
+.env
+*.sqlite3*
+/THIRD_PARTY_NOTICES.txt

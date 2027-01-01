@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenKAIT</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">Open<span>KAIT</span></div>
+    <div class="section-title"><h2>Agents</h2><button id="new" type="button">New agent</button></div>
+    <nav id="profiles" aria-label="Agents"></nav>
+    <details id="provider">
+      <summary>Model connection</summary>
+      <label>Base URL<input id="base" type="url" value="https://api.openai.com/v1"></label>
+      <label>Model<input id="model" placeholder="Model ID" autocomplete="off"></label>
+      <label>API key<input id="key" type="password" autocomplete="off" placeholder="If your provider requires one"></label>
+    </details>
+  </aside>
+  <main>
+    <header><h1 id="title">Workspace</h1><button id="edit" type="button" disabled>Edit agent</button></header>
+    <section id="messages" aria-label="Conversation" tabindex="0"></section>
+    <div id="status" role="status"></div>
+    <form id="composer">
+      <label class="visually-hidden" for="message">Message</label>
+      <textarea id="message" rows="2" placeholder="Write a message…" required disabled></textarea>
+      <button id="send" class="primary" disabled>Send</button>
+    </form>
+  </main>
+  <dialog id="editor">
+    <form id="profile-form">
+      <h2>Agent profile</h2>
+      <label>Name<input id="name" required maxlength="80"></label>
+      <label>Instructions<textarea id="instruction" required rows="6" maxlength="12000"></textarea></label>
+      <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary">Save agent</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

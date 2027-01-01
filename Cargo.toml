@@ -1,0 +1,19 @@
+[package]
+name = "openkait"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Build, run, and share customizable AI agents"
+
+[dependencies]
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.38"
+wry = "0.58"
