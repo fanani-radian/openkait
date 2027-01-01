@@ -263,6 +263,7 @@ async function initialize() {
     }
     setBusy(false);
     render();
+    window.ipc?.postMessage(JSON.stringify({ command: "workspace_ready", token }));
   } catch (error) {
     status(error.message);
   }

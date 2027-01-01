@@ -29,11 +29,13 @@ struct Request {
 enum Command {
     Start,
     PickFolder { slot: Slot },
+    WorkspaceReady,
 }
 
 enum DesktopEvent {
     Command(Request),
     SplashLoaded,
+    ChatPageLoaded,
     OpenWorkspace,
     OpeningWorkspace,
     Started(String),
@@ -49,6 +51,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
         .build(&event_loop)?;
     let startup_token = uuid::Uuid::new_v4().to_string();
     let startup = include_str!("../ui/setup.html").replace("__STARTUP_TOKEN__", &startup_token);
+    let smoke_test = std::env::args().any(|arg| arg == "--smoke-test");
     let proxy = event_loop.create_proxy();
     let ipc = proxy.clone();
     let loading = proxy.clone();
@@ -70,8 +73,13 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                 })
         })
         .with_on_page_load_handler(move |event, url| {
-            if matches!(event, PageLoadEvent::Finished) && url == "about:blank" {
-                let _ = loading.send_event(DesktopEvent::SplashLoaded);
+            if matches!(event, PageLoadEvent::Finished) {
+                let event = if url == "about:blank" {
+                    DesktopEvent::SplashLoaded
+                } else {
+                    DesktopEvent::ChatPageLoaded
+                };
+                let _ = loading.send_event(event);
             }
         })
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -103,6 +111,9 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
             }
             Event::UserEvent(DesktopEvent::SplashLoaded) if !opened => {
                 let _ = webview.evaluate_script(&format!("window.openKaitSetup?.('{phase}')"));
+            }
+            Event::UserEvent(DesktopEvent::ChatPageLoaded) if smoke_test => {
+                eprintln!("WebView2 finished navigating.");
             }
             Event::UserEvent(DesktopEvent::Command(Request { token, command })) => match command {
                 Command::Start if token == startup_token && !starting && !opened => {
@@ -140,7 +151,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                         }
                     });
                 }
-                Command::PickFolder { slot } if opened => {
+                Command::WorkspaceReady | Command::PickFolder { .. } if opened => {
                     let authenticated = workspace_url
                         .lock()
                         .expect("workspace URL")
@@ -150,6 +161,12 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                     if !authenticated {
                         return;
                     }
+                    let Command::PickFolder { slot } = command else {
+                        if smoke_test {
+                            *control = ControlFlow::Exit;
+                        }
+                        return;
+                    };
                     let title = match slot {
                         Slot::Source => "Choose the folder with your PDFs",
                         Slot::Output => "Choose where to save organized copies",
@@ -186,6 +203,12 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                 let url = workspace_url.lock().expect("workspace URL").clone();
                 if let Some(url) = url {
                     opened = webview.load_url(&url).is_ok();
+                    if smoke_test {
+                        eprintln!("WebView2 accepted chat navigation: {opened}");
+                        if !opened {
+                            *control = ControlFlow::ExitWithCode(1);
+                        }
+                    }
                     if !opened {
                         phase = "failed";
                         let _ = webview.evaluate_script("window.openKaitSetup?.('failed')");
@@ -196,6 +219,9 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                 starting = false;
                 phase = "failed";
                 let _ = webview.evaluate_script("window.openKaitSetup?.('failed')");
+                if smoke_test {
+                    *control = ControlFlow::ExitWithCode(1);
+                }
             }
             _ => {}
         }

@@ -27,34 +27,19 @@ jobs:
         shell: pwsh
         run: |
           $env:OPENKAIT_DATA_DIR = Join-Path $env:RUNNER_TEMP "OpenKAIT startup smoke"
-          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-          $listener.Start()
-          $port = $listener.LocalEndpoint.Port
-          $listener.Stop()
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
-          $app = Start-Process target/release/openkait.exe -PassThru
+          $log = Join-Path $env:RUNNER_TEMP "openkait-startup.log"
+          $app = Start-Process target/release/openkait.exe -ArgumentList "--smoke-test" -PassThru -RedirectStandardError $log
           try {
             $database = Join-Path $env:OPENKAIT_DATA_DIR "workspace.sqlite3"
-            $deadline = (Get-Date).AddSeconds(40)
-            $workspaceLoaded = $false
-            do {
-              $app.Refresh()
-              if ($app.HasExited) { throw "OpenKAIT exited during setup." }
-              try {
-                $pages = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 2
-                $workspaceLoaded = @($pages | Where-Object {
-                  $_.type -eq "page" -and $_.title -eq "OpenKAIT" -and
-                    $_.url -match '^http://127\.0\.0\.1:\d+/$'
-                }).Count -gt 0
-              } catch { $workspaceLoaded = $false }
-              if ($workspaceLoaded -and (Test-Path $database)) { break }
-              Start-Sleep -Milliseconds 250
-            } while ((Get-Date) -lt $deadline)
-            if (!$workspaceLoaded -or !(Test-Path $database)) {
-              throw "OpenKAIT setup did not reach the chat workspace (database: $(Test-Path $database), workspace: $workspaceLoaded)."
+            if (!$app.WaitForExit(40000)) {
+              throw "OpenKAIT did not confirm a loaded chat workspace (database: $(Test-Path $database))."
+            }
+            if ($app.ExitCode -ne 0 -or !(Test-Path $database)) {
+              throw "OpenKAIT workspace startup failed (exit: $($app.ExitCode), database: $(Test-Path $database))."
             }
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
+            Get-Content $log
           }
       - run: python scripts/dependency_notices.py
       - uses: actions/upload-artifact@v4
