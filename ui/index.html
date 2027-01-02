@@ -29,10 +29,10 @@
     <details open>
       <summary>Workspace</summary>
       <nav id="section-nav" aria-label="Workspace" data-workspace-nav>
-        <button type="button" data-view="inbox">Inbox<span id="jobs-notice" hidden></span></button>
+        <button type="button" data-view="inbox">Morning Brief<span id="jobs-notice" hidden></span></button>
         <button type="button" data-view="chat">Chat</button>
         <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
-        <button type="button" id="show-routines" data-view="routines">Routines</button>
+        <button type="button" id="show-routines" data-view="routines">Routines<small id="active-routine-count"></small></button>
         <button type="button" id="show-agents" disabled>Agents</button>
       </nav>
     </details>
@@ -57,6 +57,7 @@
     <div class="chat-heading">
       <h1 id="title">Chat</h1><button type="button" id="chat-agents">Switch agent</button>
     </div>
+    <p id="chat-job-context" class="muted" hidden></p>
     <div id="chat-log">
       <section id="messages" aria-label="Conversation" tabindex="0"></section>
       <section id="tool-approval" hidden aria-labelledby="tool-heading">
@@ -70,10 +71,13 @@
           <div class="folder-row"><div><strong>From folder</strong><p id="tool-source">Choose a folder</p></div><button type="button" data-pick="source" aria-label="Change source folder">Change</button></div>
           <div class="folder-row"><div><strong>Save copies to</strong><p id="tool-output">Choose a folder</p></div><button type="button" data-pick="output" aria-label="Change output folder">Change</button></div>
         </div>
+        <div id="tool-preview"></div>
+        <div id="tool-rule"></div>
         <p id="tool-feedback" role="status"></p>
         <div class="actions">
           <button type="button" id="decline-tool">Decline</button>
-          <button type="button" id="review-tool">Use sample files</button>
+          <button type="button" id="review-tool">Preview sample files</button>
+          <button type="button" id="approve-sample" class="primary" hidden>Approve sample copies</button>
           <button type="button" id="approve-tool" class="primary" hidden disabled>Approve &amp; copy</button>
         </div>
       </section>
@@ -114,16 +118,24 @@
     </div>
   </main>
   <main id="view-inbox" class="main-stage stage-scroll">
-    <header class="stage-header"><h1>Inbox</h1><button type="button" data-jobs-page="all">Browse jobs</button></header>
+    <header class="stage-header">
+      <div><h1>Morning Brief</h1><p id="brief-today" class="muted"></p></div>
+      <button type="button" data-jobs-page="all">Browse jobs</button>
+    </header>
     <div class="stage-content">
       <section id="morning-brief" aria-labelledby="brief-title" hidden>
-        <header><div><h2 id="brief-title">Morning brief</h2><p id="brief-date" class="muted"></p></div><button id="view-brief" type="button">Open summary</button></header>
+        <header><div><h2 id="brief-title">Daily Summary <span class="sample-label">Sample data</span></h2>
+          <p id="brief-date" class="muted"></p></div><button id="view-brief" type="button">Open summary</button></header>
         <p id="brief-body"></p>
       </section>
       <h2 id="inbox-heading">Needs your OK</h2>
       <p class="muted" id="inbox-intro">Checking for pending approvals…</p>
       <p id="inbox-feedback" class="job-feedback" role="status"></p>
       <section id="inbox-approvals" class="stage-list" aria-label="Approvals"></section>
+      <section aria-labelledby="today-heading" class="today-routines">
+        <h2 id="today-heading">Scheduled today</h2>
+        <div id="today-routines" class="stage-list"></div>
+      </section>
       <section class="recent-results"><h2>Recent results</h2><div id="inbox-results" class="stage-list"></div></section>
 
     </div>
@@ -160,7 +172,11 @@
           <small id="job-next"></small>
         </dd></div>
       </dl>
+      <div id="job-preview"></div>
+      <div id="job-rule"></div>
+      <p class="muted job-rule-note">Saved rules guide the agent in chat. Sample runs follow the work card.</p>
       <div class="actions">
+        <button type="button" id="job-chat">Ask an agent about this job</button>
         <button id="job-toggle" type="button">Turn on</button>
         <button id="job-try" type="button" class="primary">Try once</button>
       </div>
@@ -209,6 +225,7 @@
       <div class="folder-row"><div><strong>From</strong><p id="folder-source">Choose your input folder</p></div><button type="button" data-pick="source">Choose folder</button></div>
       <div class="folder-row"><div><strong>Output</strong><p id="folder-output">Choose where to save copies</p></div><button type="button" data-pick="output">Choose folder</button></div>
     </div>
+    <div id="folder-preview"></div>
     <div class="actions folder-actions">
       <button type="button" id="folder-sample" class="primary">Try with sample files</button>
       <button type="button" id="folder-run" disabled hidden>Organize my PDFs</button>
@@ -218,6 +235,7 @@
       <p class="muted">Saved to <span id="folder-destination"></span></p>
       <ul id="folder-files"></ul>
       <ul id="folder-errors"></ul>
+      <div id="folder-receipt"></div>
     </div>
   </dialog>
   <dialog id="editor">

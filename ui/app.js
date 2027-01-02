@@ -21,6 +21,7 @@ const active = () => workspace.profiles.find((profile) => profile.id === workspa
 const currentThread = () => workspace.threads.find((thread) => thread.id === workspace.active_thread);
 let runStatus = "";
 let runTitle = "";
+let jobContext;
 
 function newThread(profileId, messages = []) {
   return { id: crypto.randomUUID(), profile_id: profileId, messages };
@@ -204,6 +205,7 @@ function renderAgentActivity(query) {
 }
 
 async function changeWorkspace(next) {
+  setJobContext();
   const previous = workspace;
   workspace = next;
   setBusy(true);
@@ -360,6 +362,8 @@ function renderReceipt(receipt) {
     }
     card.append(files);
   }
+  if (receipt.can_undo && receipt.output_id) card.append(undoControls(receipt.output_id, actions));
+  card.append(ruleEditor("agents", active().id));
   if (canPickFolders && receipt.output_id) {
     const open = document.createElement("button");
     open.type = "button";
@@ -372,6 +376,163 @@ function renderReceipt(receipt) {
     actions.append(open);
   }
   return card;
+}
+
+function ruleEditor(scope, id, existing, onSave) {
+  const form = document.createElement("form");
+  form.className = "next-rule";
+  const label = document.createElement("label");
+  label.textContent = "Fix once for next time";
+  const input = document.createElement("input");
+  input.maxLength = 240;
+  input.placeholder = "What should happen next time?";
+  input.value = existing || "";
+  label.append(input);
+  const feedback = document.createElement("p");
+  feedback.setAttribute("role", "status");
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.textContent = "Save rule";
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "rule-chip";
+  function showSaved(rule) {
+    chip.hidden = !rule;
+    chip.textContent = rule ? rule + " ×" : "";
+    chip.setAttribute("aria-label", "Remove saved rule: " + rule);
+  }
+  showSaved(existing || "");
+  chip.addEventListener("click", () => {
+    input.value = "";
+    form.requestSubmit();
+  });
+  const saved = document.createElement("div");
+  saved.className = "saved-rule";
+  saved.append(chip);
+  form.append(label, button, feedback, saved);
+  const path = "/api/" + scope + "/" + encodeURIComponent(id) + "/rule";
+  input.addEventListener("input", () => { input.dataset.edited = "true"; });
+  if (scope === "agents") {
+    api(path).then((response) => response.json()).then(({rule}) => {
+      if (!input.dataset.edited) input.value = rule;
+      showSaved(rule);
+    }).catch((error) => { feedback.textContent = error.message; });
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const response = await api(path, "PUT", {rule: input.value});
+      const {rule} = await response.json();
+      input.value = rule;
+      showSaved(rule);
+      feedback.textContent = rule ? "Rule saved." : "Rule removed.";
+      onSave?.(rule);
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+
+function undoControls(id, actions, onUndone) {
+  const feedback = document.createElement("p");
+  feedback.setAttribute("role", "status");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Undo copies";
+  button.disabled = true;
+  actions.append(button);
+  const path = "/api/receipts/" + encodeURIComponent(id) + "/undo";
+  function update({attempted, removed, retained}) {
+    button.disabled = attempted;
+    if (attempted) {
+      button.hidden = true;
+      const state = document.createElement("strong");
+      state.textContent = retained ? "Undo incomplete. " : "Undone. ";
+      feedback.replaceChildren(state, document.createTextNode(
+        removed + " " + (removed === 1 ? "copy cleared." : "copies cleared.")
+        + (retained ? " " + retained + " changed or inaccessible copies kept." : "")
+        + " Originals untouched."
+      ));
+      onUndone?.();
+    }
+  }
+  api(path).then((response) => response.json()).then(update)
+    .catch((error) => { feedback.textContent = error.message; });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const response = await api(path, "POST");
+      update(await response.json());
+    } catch (error) {
+      feedback.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+  return feedback;
+}
+
+function previewChanges(plan, showPaths = false) {
+  const preview = document.createElement("section");
+  preview.className = "copy-preview";
+  const meta = document.createElement("p");
+  meta.textContent = showPaths ? "Selected folders · originals stay in place" : "Sample files · originals stay in place";
+  if (showPaths) meta.title = [plan.source, plan.output].join(" → ");
+  const columns = document.createElement("div");
+  columns.className = "ba-grid";
+  const before = document.createElement("div");
+  const after = document.createElement("div");
+  const heading = (copy) => {
+    const text = document.createElement("strong");
+    text.textContent = copy;
+    return text;
+  };
+  before.append(heading("Before · " + folderName(plan.source)));
+  after.append(heading("After · " + folderName(plan.output)));
+  const list = (side, changes, destination) => {
+    const items = document.createElement("ul");
+    for (const change of changes) {
+      const item = document.createElement("li");
+      item.textContent = destination ? change.after + (change.skip ? " (existing copy kept)" : "") : change.before;
+      items.append(item);
+    }
+    side.append(items);
+  };
+  list(before, plan.changes.slice(0, 2), false);
+  list(after, plan.changes.slice(0, 2), true);
+  const arrow = document.createElement("span");
+  arrow.className = "ba-arrow";
+  arrow.textContent = "→";
+  arrow.setAttribute("aria-hidden", "true");
+  columns.append(before, arrow, after);
+  preview.append(meta);
+  if (plan.changes.length) preview.append(columns);
+  else preview.append("No PDFs found.");
+  if (plan.changes.length > 2) {
+    const rest = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = (plan.changes.length - 2) + " more " + (plan.changes.length === 3 ? "file" : "files");
+    rest.append(summary);
+    list(rest, plan.changes.slice(2).map((change) => ({
+      ...change, after: change.before + " → " + change.after,
+    })), true);
+    preview.append(rest);
+  }
+  return preview;
+}
+
+function folderName(path) {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+}
+
+function setJobContext(job, title) {
+  jobContext = job;
+  const context = element("chat-job-context");
+  context.hidden = !job;
+  context.textContent = job ? "Job: " + title + " · saved job rule applies to this message" : "";
 }
 
 window.addEventListener("openkait-receipt-folder", (event) => {
@@ -530,7 +691,7 @@ element("composer").addEventListener("submit", async (event) => {
     hasToolReceipt = true;
     const receipt = report ? {
       copied: report.copied, skipped: report.skipped, failed: report.failed,
-      files: report.examples, output_id,
+      files: report.examples, output_id, can_undo: report.can_undo,
     } : undefined;
     messages.push({
       role: "assistant", content: report ? summarizeFolders(report) : message,
@@ -551,8 +712,11 @@ element("composer").addEventListener("submit", async (event) => {
       model,
       api_key,
       instruction: profile.instruction,
+      profile_id: profile.id,
+      job_id: jobContext,
       messages,
     });
+    setJobContext();
     let approval;
     while ((approval = await readChat(response, onText, onReceipt))) {
       addReply();
@@ -601,7 +765,12 @@ new ResizeObserver(() => {
 }).observe(chatLog);
 
 let approveTool;
+let toolPreview;
 function confirmTool() {
+  element("tool-rule").replaceChildren(ruleEditor("agents", active().id));
+  element("approve-sample").hidden = true;
+  element("tool-preview").replaceChildren();
+  toolPreview = undefined;
   runStatus = "Needs approval";
   renderThreads();
   element("tool-approval").hidden = false;
@@ -616,14 +785,32 @@ function answerTool(decision) {
   const resolve = approveTool;
   if (!resolve) return;
   approveTool = undefined;
+  toolPreview = undefined;
   element("tool-approval").hidden = true;
   runStatus = "Running";
   renderThreads();
   resolve(decision);
 }
 
-element("review-tool").addEventListener("click", () => answerTool({ action: "sample" }));
-element("approve-tool").addEventListener("click", () => answerTool({ action: "organize", paths: folderPaths }));
+element("review-tool").addEventListener("click", async () => {
+  try {
+    const response = await api("/api/folders/preview?sample=true");
+    const {plan} = await response.json();
+    if (!approveTool || element("tool-approval").hidden) return;
+    toolPreview = {plan, sample: true};
+    renderInbox();
+    element("tool-preview").replaceChildren(previewChanges(plan));
+    element("approve-tool").hidden = true;
+    element("approve-sample").hidden = false;
+    element("approve-sample").focus();
+  } catch (error) {
+    element("tool-feedback").textContent = error.message;
+  }
+});
+element("approve-sample").addEventListener("click", () => answerTool({ action: "sample" }));
+element("approve-tool").addEventListener("click", () => {
+  if (folderPlan) answerTool({ action: "organize", paths: folderPaths, revision: folderPlan.revision });
+});
 element("decline-tool").addEventListener("click", () => answerTool({ action: "decline" }));
 
 async function initialize() {
@@ -653,13 +840,14 @@ async function initialize() {
 initialize();
 
 let folderPaths = {};
+let folderPlan;
 const canPickFolders = typeof window.ipc?.postMessage === "function";
 let folderBusy = false;
 function setFolderBusy(value) {
   folderBusy = value;
   element("folder-sample").disabled = value;
-  element("folder-run").disabled = value || !folderPaths.source || !folderPaths.output;
-  element("approve-tool").disabled = value || !folderPaths.source || !folderPaths.output;
+  element("folder-run").disabled = value || !folderPlan?.plan.changes.length;
+  element("approve-tool").disabled = value || !folderPlan?.plan.changes.length;
   for (const button of document.querySelectorAll("[data-pick]")) {
     button.disabled = value;
   }
@@ -670,6 +858,12 @@ function folderStatus(message) {
 }
 
 async function refreshFolders() {
+  setFolderBusy(true);
+  folderPlan = undefined;
+  if (!element("tool-approval").hidden) toolPreview = undefined;
+  element("approve-sample").hidden = true;
+  element("approve-tool").hidden = !canPickFolders;
+  for (const id of ["tool-preview", "folder-preview"]) element(id).replaceChildren();
   try {
     folderPaths = await (await api("/api/folders")).json();
     element("folder-source").textContent = folderPaths.source || "Choose your input folder";
@@ -679,6 +873,14 @@ async function refreshFolders() {
       choice.textContent = folderPaths[slot] ? folderPaths[slot].split(/[\\/]/).filter(Boolean).at(-1) : "Choose a folder";
       choice.title = folderPaths[slot] || "";
     }
+    if (folderPaths.source && folderPaths.output) {
+      folderPlan = await (await api("/api/folders/preview")).json();
+      for (const id of ["tool-preview", "folder-preview"]) {
+        element(id).replaceChildren(previewChanges(folderPlan.plan, true));
+      }
+      if (!element("tool-approval").hidden) toolPreview = {plan: folderPlan.plan, sample: false};
+    }
+    if (jobBoard) renderInbox();
   } catch (error) {
     folderStatus(error.message);
     element("tool-feedback").textContent = error.message;
@@ -739,12 +941,16 @@ async function organize(sample) {
   folderStatus(sample ? "Creating and organizing sample PDFs…" : "Organizing PDFs…");
   element("folder-result").hidden = true;
   try {
-    const response = await api(sample ? "/api/folders/sample" : "/api/folders", "POST");
+    const response = await api(sample ? "/api/folders/sample" : "/api/folders", "POST",
+      sample ? undefined : {revision: folderPlan?.revision});
     const report = await response.json();
     folderStatus(summarizeFolders(report));
     element("folder-destination").textContent = report.paths.output;
     listInto("folder-files", report.examples);
     listInto("folder-errors", report.errors);
+    const receiptActions = element("folder-receipt");
+    receiptActions.replaceChildren();
+    if (report.can_undo) receiptActions.append(undoControls(report.output_id, receiptActions));
     element("folder-result").hidden = !(report.copied || report.skipped || report.failed);
   } catch (error) {
     folderStatus(error.message);

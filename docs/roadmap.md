@@ -21,3 +21,11 @@ Apply the single sidebar to the Inbox, Jobs and Routines views. Flatten the Inbo
 - Turn a sample file or pasted example into a proposed work card. Add plain-English schedule choices and keep the result preview and approval steps.
 - Bundle role packs that can be tried with sample data. Share them in one validated file that excludes credentials and private work.
 - Add usage estimates and spending limits once providers report comparable usage. Add messaging and voice after the connector vault supports scoped permissions.
+
+### Research from the January feature swarm
+
+- **Make the first task easy.** Offer agent-specific starter tasks, actionable wait and error messages, and quiet controls for routines. Research: [OpenMausBot releases](https://github.com/milind-soni/OpenMausBot/releases), [OpenBot releases](https://github.com/openbot-hub/openbot/releases), and [Syka Code releases](https://github.com/Syka-Code/syka-code/releases).
+- **Make work easy to follow.** Add a local activity log, a single approval badge across app surfaces, and a short plan with progress for multi-step jobs. Research: [Seira releases](https://github.com/seira-bot/seira/releases), [Grok Bot changelog](https://grok.com/product/bot/changelog), and [Muse permissions](https://www.meta.com/help/superintelligence/1385290430137537/).
+- **Make results easier to reuse.** Add a local file viewer, shareable result previews, and installable role packs with a preview before import. Keep each write step behind approval as these features are added.
+
+This is a record of product ideas. Implementation uses OpenKAIT's own code, interface, and assets.

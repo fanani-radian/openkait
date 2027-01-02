@@ -5,6 +5,7 @@ mod agent;
 mod desktop;
 mod folders;
 mod jobs;
+mod receipts;
 mod server;
 
 use std::{error::Error, path::PathBuf};

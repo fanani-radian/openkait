@@ -55,13 +55,14 @@ pub(crate) struct Decision {
 enum Action {
     Decline,
     Sample,
-    Organize { paths: Paths },
+    Organize { paths: Paths, revision: String },
 }
 
 pub(crate) async fn start(
     State(app): State<App>,
-    Json(chat): Json<Chat>,
+    Json(mut chat): Json<Chat>,
 ) -> Result<Response, ApiError> {
+    chat.apply_rule(&app).await?;
     let key = chat.api_key.clone();
     let (endpoint, model, messages) = chat.into_request()?;
     let run = Run {
@@ -85,14 +86,27 @@ pub(crate) async fn decide(
     Path(id): Path<Uuid>,
     Json(decision): Json<Decision>,
 ) -> Result<Response, ApiError> {
-    if let Action::Organize { paths } = &decision.action
-        && (*paths != app.folders.paths() || paths.source.is_none() || paths.output.is_none())
-    {
-        return Err((
-            StatusCode::CONFLICT,
-            "Folder selection changed. Review the folders again.",
-        ));
-    }
+    let preview = if let Action::Organize { paths, revision } = &decision.action {
+        if *paths != app.folders.paths() || paths.source.is_none() || paths.output.is_none() {
+            return Err((
+                StatusCode::CONFLICT,
+                "Folder selection changed. Review the folders again.",
+            ));
+        }
+        let paths = paths.clone();
+        let plan = tokio::task::spawn_blocking(move || crate::server::selected_preview(paths))
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not load the folder preview.",
+                )
+            })??;
+        crate::server::verify_preview(&plan, revision)?;
+        Some(plan)
+    } else {
+        None
+    };
     let proposal = app
         .pending
         .0
@@ -107,7 +121,7 @@ pub(crate) async fn decide(
     let (sender, receiver) = mpsc::channel(16);
     tokio::spawn(async move {
         let mut run = proposal.run;
-        let observation = execute(&app, decision.action, &sender).await;
+        let observation = execute(&app, decision.action, preview, &sender).await;
         run.messages.push(json!({
             "role": "tool", "tool_call_id": proposal.call_id, "content": observation.to_string()
         }));
@@ -256,7 +270,12 @@ async fn stream_turn(
     Ok(())
 }
 
-async fn execute(app: &App, action: Action, sender: &Events) -> Value {
+async fn execute(
+    app: &App,
+    action: Action,
+    preview: Option<folders::Preview>,
+    sender: &Events,
+) -> Value {
     if matches!(action, Action::Decline) {
         emit(sender, json!({"receipt":"PDF organizer declined."})).await;
         return json!({"status":"declined"});
@@ -264,28 +283,27 @@ async fn execute(app: &App, action: Action, sender: &Events) -> Value {
     let demo = app.demo_dir.clone();
     let db = app.db.clone();
     let report = tokio::task::spawn_blocking(move || {
-        let report = match action {
+        let mut report = match action {
             Action::Sample => folders::sample(&demo),
-            Action::Organize {
-                paths:
-                    Paths {
-                        source: Some(source),
-                        output: Some(output),
-                    },
-            } => folders::organize(&source, &output),
-            _ => unreachable!("validated folder selection"),
+            Action::Organize { .. } => {
+                folders::organize_preview(preview.expect("verified preview"))
+            }
+            Action::Decline => unreachable!("decline handled above"),
         }?;
-        let output_id = report.paths.output.as_deref().and_then(|path| {
-            let connection = db.lock().ok()?;
-            crate::server::remember_output(&connection, path)
-        });
-        Ok::<_, std::io::Error>((report, output_id))
+        if let Ok(db) = db.lock() {
+            crate::receipts::remember(&db, &mut report);
+        }
+        Ok::<_, std::io::Error>(report)
     })
     .await;
     match report {
-        Ok(Ok((report, output_id))) => {
+        Ok(Ok(report)) => {
             let result = json!({"status":"completed", "copied":report.copied, "skipped":report.skipped, "failed":report.failed});
-            emit(sender, json!({"report":report, "output_id": output_id})).await;
+            emit(
+                sender,
+                json!({"report":report, "output_id": report.output_id}),
+            )
+            .await;
             result
         }
         _ => {
@@ -319,6 +337,9 @@ mod tests {
         let upstream = Router::new().route(
             "/v1/chat/completions",
             post(|Json(body): Json<Value>| async move {
+                let instructions = body["messages"][0]["content"].as_str().unwrap();
+                assert!(instructions.contains("Use short replies."));
+                assert!(instructions.contains("Name the destination."));
                 let frames = if body["messages"].as_array().unwrap().last().unwrap()["role"] == "tool" {
                     let turn = body["messages"].as_array().unwrap();
                     let result = turn.last().unwrap();
@@ -348,11 +369,29 @@ mod tests {
         let app = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let (origin, token) = url.split_once('#').unwrap();
         let client = reqwest::Client::new();
+        client.put(format!("{origin}api/workspace"))
+            .header("x-openkait-session", token)
+            .json(&json!({"revision":0,"active":"sales","profiles":[{"id":"sales","name":"Sales","instruction":"Help","messages":[]}]}))
+            .send().await.unwrap().error_for_status().unwrap();
+        for (scope, rule) in [
+            ("agents/sales", "Use short replies."),
+            ("jobs/pdfs", "Name the destination."),
+        ] {
+            client
+                .put(format!("{origin}api/{scope}/rule"))
+                .header("x-openkait-session", token)
+                .json(&json!({"rule":rule}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
         let start = client
             .post(format!("{origin}api/agent"))
             .header("x-openkait-session", token)
             .json(&json!({
-                "model":"mock","base_url":provider_url,"api_key":"","instruction":"Help",
+                "model":"mock","base_url":provider_url,"api_key":"","instruction":"Help","profile_id":"sales","job_id":"pdfs",
                 "messages":[{"role":"user","content":"Organize my PDFs"}]
             }))
             .send()
@@ -377,7 +416,7 @@ mod tests {
                 .header("x-openkait-session", token)
         };
         assert!(!data.path().join("Folder Demo").exists());
-        assert_eq!(action().json(&json!({"api_key":"","action":"organize","paths":{"source":"unselected","output":"unselected"}})).send().await.unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(action().json(&json!({"api_key":"","action":"organize","revision":"","paths":{"source":"unselected","output":"unselected"}})).send().await.unwrap().status(), StatusCode::CONFLICT);
         let approved = action().json(&json!({"api_key":"","action":"sample"}));
         let completed = approved
             .try_clone()

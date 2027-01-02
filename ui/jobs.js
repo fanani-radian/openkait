@@ -18,6 +18,7 @@ let boardVersion = "";
 let jobBusy = false;
 let activeJobRequest = false;
 let jobOpenVersion = 0;
+let visibleJobRule;
 
 function jobText(tag, content, className) {
   const node = document.createElement(tag);
@@ -81,6 +82,14 @@ function renderJobs() {
   const job = jobBoard.jobs.find(({id}) => id === selectedJob);
   const [name, from, task, output] = templates[selectedJob];
   element("job-title").textContent = name;
+  element("job-preview").replaceChildren(...(job.id === "pdfs" ? [previewChanges(jobBoard.pdf_preview)] : []));
+  const ruleRevision = JSON.stringify([job.id, job.rule]);
+  if (visibleJobRule !== ruleRevision) {
+    visibleJobRule = ruleRevision;
+    element("job-rule").replaceChildren(jobRuleEditor(job, (rule) => {
+      visibleJobRule = JSON.stringify([job.id, rule || null]);
+    }));
+  }
   element("job-from").textContent = from;
   element("job-task").textContent = task;
   element("job-output").textContent = output;
@@ -93,9 +102,19 @@ function renderJobs() {
   const history = element("job-runs");
   history.replaceChildren();
   const rows = jobBoard.runs.filter(({job_id}) => job_id === selectedJob);
+  if (selectedJob === "summary" && jobBoard.summary && !rows.some(({id}) => id === jobBoard.summary.id)) {
+    rows.push(jobBoard.summary);
+  }
   element("job-history").hidden = rows.length === 0;
   for (const run of rows) history.append(renderRun(run));
   setJobBusy(jobBusy);
+}
+
+function jobRuleEditor(job, onSave) {
+  return ruleEditor("jobs", job.id, job.rule, (rule) => {
+    job.rule = rule || null;
+    onSave?.(rule);
+  });
 }
 
 function runState(run) {
@@ -129,9 +148,40 @@ function renderRun(run, label = false) {
       row.append(detail);
     }
   }
+  if (run.output_id) {
+    row.classList.add("run-receipt");
+    if (run.files.length) {
+      const files = document.createElement("ul");
+      files.className = "receipt-files";
+      for (const file of run.files) files.append(jobText("li", file));
+      row.append(files);
+    }
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    if (run.can_undo) {
+      row.append(actions, undoControls(run.output_id, actions, () => {
+        if (!actions.querySelector("[data-rerun]")) {
+          const retry = statusAction("Run again", () => openJobs(run.job_id));
+          retry.dataset.rerun = "true";
+          actions.append(retry);
+        }
+      }));
+    }
+    if (canPickFolders) {
+      actions.append(statusAction("Open folder", () => window.ipc.postMessage(JSON.stringify({
+        command: "open_receipt_folder", token, id: run.output_id,
+      }))));
+    }
+    if (!run.can_undo && actions.childElementCount) row.append(actions);
+  }
   if (run.status === "needs_approval") {
+    if (run.job_id === "pdfs") row.append(previewChanges(jobBoard.pdf_preview));
     row.append(jobText("p", templates[run.job_id][1] + " → " + templates[run.job_id][3] + ". No external apps.", "muted"));
     row.append(statusAction("Approve & run", () => approveJob(run), true));
+  }
+  if (label && run.status === "done") {
+    const job = jobBoard.jobs.find(({id}) => id === run.job_id);
+    if (job) row.append(jobRuleEditor(job));
   }
   if (run.status === "failed") row.append(statusAction("Try again", () => tryJob(run.job_id)));
   return row;
@@ -173,6 +223,9 @@ function renderJobActivity() {
   const notice = element("jobs-notice");
   notice.hidden = count === 0;
   notice.textContent = count;
+  document.title = count ? "(" + count + ") Needs your OK · OpenKAIT" : "OpenKAIT";
+  const active = jobBoard?.jobs.filter(({enabled}) => enabled).length ?? 0;
+  element("active-routine-count").textContent = active ? active + " on" : "";
   const list = element("job-activity");
   const attention = element("attention-list");
   list.replaceChildren();
@@ -223,16 +276,35 @@ function renderInbox() {
         showView("chat");
         element("tool-heading").focus();
       }, true));
+    if (toolPreview) card.append(previewChanges(toolPreview.plan, !toolPreview.sample));
     approvals.prepend(card);
   }
   const results = jobBoard?.runs.filter((run) => run.status === "done" || run.status === "failed").slice(0, 3) ?? [];
-  const recentSummary = jobBoard?.runs.find((run) => run.job_id === "summary" && run.status === "done" && run.result);
-  element("morning-brief").hidden = !recentSummary;
-  if (recentSummary) {
-    element("brief-date").textContent = "Sample summary · " + jobDate(recentSummary.created_at);
-    element("brief-body").textContent = recentSummary.result.split("\n").slice(1, 3).join("\n");
+  const recentSummary = jobBoard?.summary;
+  const summaryJob = jobBoard?.jobs.find(({id}) => id === "summary");
+  element("morning-brief").hidden = !recentSummary?.result;
+  if (recentSummary?.result) {
+    const next = summaryJob?.next_due ? " · Next scheduled check " + jobDate(summaryJob.next_due) : "";
+    element("brief-date").textContent = jobDate(recentSummary.created_at) + next;
+    element("brief-body").textContent = recentSummary.result.split("\n").slice(1).join("\n");
     element("view-brief").onclick = () => openJobs("summary", recentSummary.id);
   }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const scheduledToday = jobBoard?.jobs.filter(({next_due, enabled}) =>
+    enabled && next_due * 1000 >= +today && next_due * 1000 < +tomorrow
+  ).sort((a, b) => a.next_due - b.next_due) ?? [];
+  const date = new Intl.DateTimeFormat(undefined, {dateStyle: "full"}).format(today);
+  element("brief-today").textContent = date + " · " + scheduledToday.length
+    + (scheduledToday.length === 1 ? " upcoming check today" : " upcoming checks today");
+  const schedule = element("today-routines");
+  schedule.replaceChildren(...scheduledToday.map((job) => {
+    const time = new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(job.next_due * 1000);
+    return statusAction(time + " · " + templates[job.id][0], () => openJobs(job.id));
+  }));
+  if (!scheduledToday.length) schedule.append(jobText("p", "No more checks scheduled today.", "muted"));
   const latest = element("inbox-results");
   latest.replaceChildren(...results.map((run) => renderRun(run, true)));
   if (!results.length) latest.append(jobText("p", "Results will appear here after you run a job.", "muted"));
@@ -268,7 +340,7 @@ function renderRoutines() {
     const run = waitingRows().find((item) => item.job_id === job.id);
     row.dataset.status = run ? "needs_approval" : "";
     row.append(jobText("h3", templates[job.id][0]), jobText("p", job.next_due ? "Next check " + jobDate(job.next_due) : "Run on demand", "muted"));
-    if (run) row.append(statusAction("Approve & run", () => approveJob(run), true));
+    if (run) row.append(statusAction("Review approval", () => openJobs(job.id, run.id), true));
     row.append(statusAction("Open work card", () => openJobs(job.id)));
     if (job.cadence !== "manual") row.append(statusAction(job.enabled ? "Turn off" : "Turn on", () => configureJob(job.id, job.cadence, !job.enabled)));
     list.append(row);
@@ -322,6 +394,12 @@ for (const control of document.querySelectorAll("[data-jobs-page]")) {
 for (const button of document.querySelectorAll("[data-job-open]")) {
   button.addEventListener("click", () => openJobs(button.dataset.jobOpen));
 }
+element("job-chat").addEventListener("click", () => {
+  if (!selectedJob || !workspace || busy) return;
+  setJobContext(selectedJob, templates[selectedJob][0]);
+  showView("chat");
+  element("message").focus();
+});
 element("job-try").addEventListener("click", () => tryJob(selectedJob));
 element("job-toggle").addEventListener("click", () => {
   const job = jobBoard.jobs.find(({id}) => id === selectedJob);
