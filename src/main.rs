@@ -4,6 +4,7 @@ mod agent;
 #[cfg(windows)]
 mod desktop;
 mod folders;
+mod jagaapps;
 mod jobs;
 mod server;
 
@@ -28,15 +29,28 @@ fn data_path() -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let runtime = Runtime::new()?;
+    let jaga_demo = std::env::args().any(|argument| argument == "--jaga-demo");
 
     #[cfg(windows)]
-    if !std::env::args().any(|argument| argument == "--headless") {
+    if !jaga_demo && !std::env::args().any(|argument| argument == "--headless") {
         return desktop::run(runtime);
     }
 
-    let path = data_path().map_err(|error| -> Box<dyn Error> { error })?;
+    let demo_dir = jaga_demo.then(tempfile::tempdir).transpose()?;
     let (listener, app, url) = runtime
-        .block_on(server::start(path, Default::default()))
+        .block_on(async {
+            if let Some(demo_dir) = &demo_dir {
+                let jagaapps = jagaapps::demo::start().await?;
+                server::start_with_jaga(
+                    demo_dir.path().join("workspace.sqlite3"),
+                    Default::default(),
+                    jagaapps,
+                )
+                .await
+            } else {
+                server::start(data_path()?, Default::default()).await
+            }
+        })
         .map_err(|error| -> Box<dyn Error> { error })?;
     println!("OpenKAIT: {url}");
     runtime.block_on(async {

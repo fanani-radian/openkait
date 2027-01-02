@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/jagaapps.css">
   <title>OpenKAIT</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
@@ -34,6 +35,7 @@
         <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
         <button type="button" id="show-routines" data-view="routines">Routines</button>
         <button type="button" id="show-agents" disabled>Agents</button>
+        <button type="button" id="show-jagaapps" data-view="jagaapps" hidden>JagaApps</button>
       </nav>
     </details>
     <details id="rail-agents" open>
@@ -98,6 +100,29 @@
       <button id="send" class="primary" disabled>Send</button>
     </form>
     <button type="button" id="folder-shortcut" class="text-button" hidden>Organize PDFs</button>
+  </main>
+  <main id="view-jagaapps" class="main-stage stage-scroll" lang="id" hidden>
+    <div class="stage-content">
+      <h1>JagaApps</h1>
+      <p id="jaga-mode" class="muted"></p>
+      <label for="jaga-outlet">Outlet</label>
+      <select id="jaga-outlet"></select>
+      <section id="jaga-messages" class="stage-list" aria-label="Percakapan JagaApps" aria-live="polite"></section>
+      <form id="jaga-composer">
+        <label for="jaga-message">Pesan</label>
+        <textarea id="jaga-message" rows="2" placeholder="Ringkasan hari ini" maxlength="2000" required></textarea>
+        <button id="jaga-send" type="submit" class="primary">Kirim</button>
+      </form>
+      <p id="jaga-status" role="status"></p>
+      <section aria-labelledby="jaga-history-heading">
+        <div class="jaga-history-heading">
+          <h2 id="jaga-history-heading">Riwayat aksi agent</h2>
+          <button type="button" id="jaga-refresh">Muat ulang</button>
+        </div>
+        <p id="jaga-history-status" role="status"></p>
+        <ul id="jaga-history"></ul>
+      </section>
+    </div>
   </main>
   <main id="view-first-run" class="main-stage stage-scroll" hidden>
     <div class="first-run-content">
@@ -228,5 +253,6 @@
       <div class="actions"><button type="button" data-close="editor">Cancel</button><button class="primary">Save agent</button></div>
     </form>
   </dialog>
+  <script src="/jagaapps.js" defer></script>
 </body>
 </html>

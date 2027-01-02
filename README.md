@@ -32,6 +32,10 @@ Use stable Rust. On Windows, install the Microsoft C++ Build Tools with the **De
 
 The Axum server serves both the API and the UI. Windows embeds that same UI in a Wry WebView2 window. The current server is local and single-user. Browser hosting on a public domain is a later milestone.
 
+## JagaApps
+
+Run `cargo run --locked -- --jaga-demo` to try the local JagaApps workspace. See [the JagaApps guide](docs/jagaapps.md) for example conversations and outlet configuration.
+
 ## License
 
 [MIT](LICENSE). You can use OpenKAIT for personal and commercial projects, including redistribution, while retaining the copyright and license notices.
