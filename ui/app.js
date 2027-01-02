@@ -55,9 +55,64 @@ function closeSidebar() {
   element("show-activity").setAttribute("aria-expanded", "false");
 }
 
+let activeView = "inbox";
+let railFilter = "all";
+
+function showView(view) {
+  activeView = view;
+  for (const name of ["inbox", "chat", "jobs", "routines"]) {
+    element("view-" + name).hidden = name !== view;
+  }
+  for (const button of element("section-nav").querySelectorAll("[data-view]")) {
+    button.setAttribute("aria-current", String(button.dataset.view === view));
+  }
+  closeSidebar();
+}
+
+for (const button of document.querySelectorAll("[data-view]")) {
+  button.addEventListener("click", () => showView(button.dataset.view));
+}
+for (const filter of document.querySelectorAll("[data-filter]")) {
+  filter.addEventListener("click", () => {
+    railFilter = filter.dataset.filter;
+    for (const button of document.querySelectorAll("[data-filter]")) {
+      button.setAttribute("aria-pressed", String(button === filter));
+    }
+    renderThreads();
+  });
+}
+function applyTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const toggle = element("theme-toggle");
+  toggle.setAttribute("aria-pressed", String(dark));
+  toggle.textContent = dark ? "Light theme" : "Dark theme";
+}
+applyTheme(localStorage.getItem("openkait-theme") === "dark");
+element("theme-toggle").addEventListener("click", async () => {
+  if (!workspace || busy) return;
+  const previous = workspace.theme;
+  const dark = document.documentElement.dataset.theme !== "dark";
+  workspace.theme = dark ? "dark" : "light";
+  applyTheme(dark);
+  setBusy(true);
+  try {
+    await save();
+    localStorage.setItem("openkait-theme", workspace.theme);
+  } catch (error) {
+    workspace.theme = previous;
+    applyTheme(previous === "dark");
+    status(error.message);
+  } finally {
+    setBusy(false);
+  }
+});
+showView("inbox");
+
 function renderThreads() {
   const list = element("thread-list");
   list.replaceChildren();
+  const attention = element("attention-list");
+  attention.replaceChildren();
   if (!workspace) return;
   const query = element("chat-search").value.trim().toLowerCase();
   const activeThread = currentThread();
@@ -90,21 +145,18 @@ function renderThreads() {
     }
     button.append(label, info);
     button.addEventListener("click", () => {
-      closeSidebar();
+      showView("chat");
       if (current) {
         element(runStatus === "Needs approval" ? "review-tool" : busy ? "status" : "message").focus();
       } else {
         changeWorkspace(selectThread(workspace, thread));
       }
     });
-    list.append(button);
+    if (railFilter !== "jobs" && current && runStatus === "Needs approval") attention.append(button);
+    else if (railFilter === "all" || railFilter === "chats") list.append(button);
   }
-  if (!list.childElementCount) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "No matching chats.";
-    list.append(empty);
-  }
+  document.dispatchEvent(new Event("openkait-activity"));
+
 }
 
 async function changeWorkspace(next) {
@@ -141,7 +193,7 @@ document.addEventListener("keydown", (event) => {
 element("new-chat").addEventListener("click", () => {
   const thread = newThread(workspace.active);
   element("chat-search").value = "";
-  closeSidebar();
+  showView("chat");
   changeWorkspace(selectThread({ ...workspace, threads: [thread, ...workspace.threads] }, thread));
 });
 
@@ -171,7 +223,7 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
@@ -226,6 +278,7 @@ for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => element(button.dataset.close).close());
 }
 element("show-agents").addEventListener("click", () => element("agents").showModal());
+element("chat-agents").addEventListener("click", () => element("agents").showModal());
 for (const id of ["new", "edit"]) {
   element(id).addEventListener("click", () => {
     element("agents").close();
@@ -449,6 +502,7 @@ async function initialize() {
   try {
     const response = await api("/api/workspace");
     workspace = upgradeChats((await response.json()) || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
+    applyTheme(workspace.theme === "dark");
     if (workspace.model_connection) {
       element("base").value = workspace.model_connection.base_url;
       element("model").value = workspace.model_connection.model;

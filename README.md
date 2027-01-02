@@ -20,6 +20,12 @@ Models without function calling can still chat. Turn off **Allow the model to re
 
 Profiles, model connection settings, and completed chats are saved in `%LOCALAPPDATA%\OpenKAIT\workspace.sqlite3`. The API key stays in the current window and is sent to the configured model provider with each chat request. Hosted model providers can incur usage charges.
 
+### Jobs and routines
+
+Open **Jobs** to try Organize PDFs, Admin Sales, or Daily Summary with sample data. **Try once** runs the sample immediately and saves its result in run history. Choose **Daily** or **Weekly** and **Turn on** to queue an approval every 24 hours or 7 days while OpenKAIT is running. A scheduled job executes only when you select **Approve & run**. An overdue schedule creates one approval when the app next runs.
+
+See the [roadmap](docs/roadmap.md) for future connector and template work.
+
 ## Development
 
 Use stable Rust. On Windows, install the Microsoft C++ Build Tools with the **Desktop development with C++** workload. Run `cargo run` to open the desktop app. On Linux, `cargo run` prints a local URL for the shared UI. The URL grants access to your local session for the lifetime of the process.
