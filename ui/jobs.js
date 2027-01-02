@@ -135,7 +135,7 @@ function approveJob(run) {
   updateJobs("/api/job-runs/" + encodeURIComponent(run.id) + "/approve", "POST");
 }
 function tryJob(id) {
-  updateJobs("/api/jobs/" + id + "/try", "POST", { id: crypto.randomUUID() });
+  return updateJobs("/api/jobs/" + id + "/try", "POST", { id: crypto.randomUUID() });
 }
 
 function renderGallery() {
@@ -314,3 +314,14 @@ document.addEventListener("openkait-activity", () => {
 });
 refreshJobs();
 setInterval(() => refreshJobs(), 3000);
+
+
+function updateStarterPreview() {
+  const id = document.querySelector('input[name="starter"]:checked').value;
+  const [, from, task, output] = templates[id];
+  element("starter-from").textContent = from;
+  element("starter-task").textContent = task;
+  element("starter-output").textContent = output;
+}
+element("first-run-starters").addEventListener("change", updateStarterPreview);
+updateStarterPreview();

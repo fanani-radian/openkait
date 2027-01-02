@@ -50,7 +50,27 @@
     <div class="chat-heading">
       <h1 id="title">Chat</h1><button type="button" id="chat-agents">Switch agent</button>
     </div>
-    <section id="messages" aria-label="Conversation" tabindex="0"></section>
+    <div id="chat-log">
+      <section id="messages" aria-label="Conversation" tabindex="0"></section>
+      <section id="tool-approval" hidden aria-labelledby="tool-heading">
+        <h2 id="tool-heading">Organize PDFs</h2>
+        <dl>
+          <div><dt>Reads</dt><dd>Sample PDFs or a folder you choose</dd></div>
+          <div><dt>Does</dt><dd>Copies PDFs into folders by month</dd></div>
+          <div><dt>Safety</dt><dd>Originals stay untouched. Existing files are skipped.</dd></div>
+        </dl>
+        <div id="tool-folders" hidden>
+          <div class="folder-row"><div><strong>From folder</strong><p id="tool-source">Choose a folder</p></div><button type="button" data-pick="source" aria-label="Choose source folder">Choose folder</button></div>
+          <div class="folder-row"><div><strong>Output folder</strong><p id="tool-output">Choose a folder</p></div><button type="button" data-pick="output" aria-label="Choose output folder">Choose folder</button></div>
+        </div>
+        <p id="tool-feedback" role="status"></p>
+        <div class="actions">
+          <button type="button" id="decline-tool">Decline</button>
+          <button type="button" id="review-tool">Run sample</button>
+          <button type="button" id="approve-tool" class="primary" hidden disabled>Approve &amp; run</button>
+        </div>
+      </section>
+    </div>
     <section id="welcome" hidden>
       <h2>What would you like to do?</h2>
       <div class="starters">
@@ -64,14 +84,6 @@
         </button>
       </div>
     </section>
-    <section id="tool-approval" hidden aria-label="Tool approval">
-      <strong>Organize PDFs</strong>
-      <p class="muted">Review where to read and save copies before the tool runs.</p>
-      <div class="actions">
-        <button type="button" id="decline-tool">Decline</button>
-        <button type="button" id="review-tool" class="primary">Review &amp; run</button>
-      </div>
-    </section>
     <div id="status" role="status" tabindex="-1"></div>
     <form id="composer">
       <label class="visually-hidden" for="message">Message</label>
@@ -79,6 +91,25 @@
       <button id="send" class="primary" disabled>Send</button>
     </form>
     <button type="button" id="folder-shortcut" class="text-button" hidden>Organize PDFs</button>
+  </main>
+  <main id="view-first-run" class="main-stage stage-scroll" hidden>
+    <div class="stage-content">
+      <h1>Try a sample job</h1>
+      <p>OpenKAIT is ready on this PC. Sample jobs work without an API key.</p>
+      <fieldset id="first-run-starters">
+        <legend>Choose a job</legend>
+        <label><input type="radio" name="starter" value="pdfs" checked>Organize PDFs</label>
+        <label><input type="radio" name="starter" value="sales">Admin Sales</label>
+        <label><input type="radio" name="starter" value="summary">Daily Summary</label>
+      </fieldset>
+      <dl id="starter-preview">
+        <div><dt>From</dt><dd id="starter-from"></dd></div>
+        <div><dt>Task</dt><dd id="starter-task"></dd></div>
+        <div><dt>Output</dt><dd id="starter-output"></dd></div>
+      </dl>
+      <div class="actions"><button id="skip-first-run" type="button">Skip to workspace</button><button id="try-starter" type="button" class="primary">Try with samples</button></div>
+      <p id="welcome-feedback" role="status"></p>
+    </div>
   </main>
   <main id="view-inbox" class="main-stage stage-scroll">
     <header class="stage-header"><h1>Attention Inbox</h1><button type="button" data-view="jobs">Browse jobs</button></header>

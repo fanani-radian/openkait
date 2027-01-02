@@ -75,6 +75,46 @@ struct Message {
     content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<ToolReceipt>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ToolReceipt {
+    copied: usize,
+    skipped: usize,
+    failed: usize,
+    files: Vec<String>,
+    output_id: Option<Uuid>,
+}
+
+pub(crate) fn remember_output(db: &Connection, folder: &std::path::Path) -> Option<Uuid> {
+    let id = Uuid::new_v4();
+    let folder = std::path::absolute(folder).ok()?;
+    let canonical = folder.canonicalize().ok()?;
+    if !canonical.is_dir() {
+        return None;
+    }
+    db.execute(
+        "INSERT INTO receipt_folders (id, path, canonical_path) VALUES (?1, ?2, ?3)",
+        rusqlite::params![id.to_string(), folder.to_str()?, canonical.to_str()?],
+    )
+    .ok()?;
+    Some(id)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn receipt_output(db: &Connection, id: Uuid) -> Option<PathBuf> {
+    let (path, canonical): (String, String) = db
+        .query_row(
+            "SELECT path, canonical_path FROM receipt_folders WHERE id = ?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()?;
+    let path = PathBuf::from(path);
+    let canonical = PathBuf::from(canonical);
+    (canonical.is_dir() && path.canonicalize().ok()? == canonical).then_some(path)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -106,6 +146,9 @@ pub async fn start(
            id INTEGER PRIMARY KEY CHECK (id = 1),
            revision INTEGER NOT NULL,
            data TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS receipt_folders (
+           id TEXT PRIMARY KEY, path TEXT NOT NULL, canonical_path TEXT NOT NULL
          );",
     )?;
     jobs::migrate(&mut db)?;

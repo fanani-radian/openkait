@@ -262,22 +262,30 @@ async fn execute(app: &App, action: Action, sender: &Events) -> Value {
         return json!({"status":"declined"});
     }
     let demo = app.demo_dir.clone();
-    let report = tokio::task::spawn_blocking(move || match action {
-        Action::Sample => folders::sample(&demo),
-        Action::Organize {
-            paths:
-                Paths {
-                    source: Some(source),
-                    output: Some(output),
-                },
-        } => folders::organize(&source, &output),
-        _ => unreachable!("validated folder selection"),
+    let db = app.db.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let report = match action {
+            Action::Sample => folders::sample(&demo),
+            Action::Organize {
+                paths:
+                    Paths {
+                        source: Some(source),
+                        output: Some(output),
+                    },
+            } => folders::organize(&source, &output),
+            _ => unreachable!("validated folder selection"),
+        }?;
+        let output_id = report.paths.output.as_deref().and_then(|path| {
+            let connection = db.lock().ok()?;
+            crate::server::remember_output(&connection, path)
+        });
+        Ok::<_, std::io::Error>((report, output_id))
     })
     .await;
     match report {
-        Ok(Ok(report)) => {
+        Ok(Ok((report, output_id))) => {
             let result = json!({"status":"completed", "copied":report.copied, "skipped":report.skipped, "failed":report.failed});
-            emit(sender, json!({"report":report})).await;
+            emit(sender, json!({"report":report, "output_id": output_id})).await;
             result
         }
         _ => {
@@ -384,6 +392,19 @@ mod tests {
             .unwrap();
         assert!(completed.contains("\"copied\":3"));
         assert!(completed.contains("Done."));
+        let receipt = completed
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|event| event.get("report").is_some())
+            .unwrap();
+        let output_id: Uuid = serde_json::from_value(receipt["output_id"].clone()).unwrap();
+        let db = rusqlite::Connection::open(data.path().join("workspace.sqlite3")).unwrap();
+        let output = crate::server::receipt_output(&db, output_id).unwrap();
+        assert!(output.is_dir());
+        assert!(output.starts_with(data.path().join("Folder Demo")));
+        assert!(crate::server::receipt_output(&db, Uuid::new_v4()).is_none());
+
         assert_eq!(approved.send().await.unwrap().status(), StatusCode::GONE);
         assert_eq!(
             std::fs::read_dir(data.path().join("Folder Demo"))
