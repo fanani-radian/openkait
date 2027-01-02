@@ -1,5 +1,5 @@
 use crate::folders::{self, Folders};
-use crate::{agent, jobs};
+use crate::{agent, jobs, receipts};
 use axum::{
     Json, Router,
     body::Body,
@@ -86,6 +86,8 @@ struct ToolReceipt {
     failed: usize,
     files: Vec<String>,
     output_id: Option<Uuid>,
+    #[serde(default)]
+    can_undo: bool,
 }
 
 pub(crate) fn remember_output(db: &Connection, folder: &std::path::Path) -> Option<Uuid> {
@@ -126,6 +128,8 @@ enum Role {
 
 #[derive(Deserialize)]
 pub(crate) struct Chat {
+    profile_id: Option<String>,
+    job_id: Option<String>,
     base_url: String,
     pub(crate) api_key: String,
     model: String,
@@ -152,6 +156,7 @@ pub async fn start(
          );",
     )?;
     jobs::migrate(&mut db)?;
+    receipts::migrate(&db)?;
     let app = App {
         session: Uuid::new_v4().to_string(),
         folders,
@@ -174,6 +179,19 @@ pub async fn start(
         .route("/api/jobs/{id}", axum::routing::put(jobs::configure))
         .route("/api/jobs/{id}/try", post(jobs::try_once))
         .route("/api/job-runs/{id}/approve", post(jobs::approve))
+        .route(
+            "/api/receipts/{id}/undo",
+            get(receipts::undo_status).post(receipts::undo),
+        )
+        .route(
+            "/api/agents/{id}/rule",
+            get(receipts::agent_rule).put(receipts::save_agent_rule),
+        )
+        .route(
+            "/api/jobs/{id}/rule",
+            axum::routing::put(receipts::save_job_rule),
+        )
+        .route("/api/folders/preview", get(preview_folders))
         .route("/api/agent", post(agent::start))
         .route("/api/agent/{id}", post(agent::decide))
         .route("/api/folders", get(folder_paths).post(organize_folders))
@@ -332,33 +350,74 @@ async fn folder_paths(State(app): State<App>) -> Json<folders::Paths> {
     Json(app.folders.paths())
 }
 
-async fn organize_folders(State(app): State<App>) -> Result<Json<folders::Report>, ApiError> {
-    let paths = app.folders.paths();
+#[derive(Deserialize)]
+pub(crate) struct FolderRevision {
+    revision: String,
+}
+
+pub(crate) fn selected_preview(paths: folders::Paths) -> Result<folders::Preview, ApiError> {
     let (Some(source), Some(output)) = (paths.source, paths.output) else {
         return Err((
             StatusCode::BAD_REQUEST,
             "Choose an input and output folder.",
         ));
     };
-    tokio::task::spawn_blocking(move || folders::organize(&source, &output))
-        .await
-        .map_err(folder_error)?
-        .map(Json)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::InvalidInput {
-                (StatusCode::BAD_REQUEST, "Choose two different folders.")
-            } else {
-                folder_error(error)
-            }
-        })
+    folders::preview(&source, &output).map_err(folder_error)
+}
+
+async fn preview_folders(
+    State(app): State<App>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let plan = if query.get("sample").is_some_and(|sample| sample == "true") {
+            folders::sample_preview()
+        } else {
+            selected_preview(app.folders.paths())?
+        };
+        Ok(Json(json!({"plan": plan, "revision": plan.revision()})))
+    })
+    .await
+    .map_err(folder_error)?
+}
+
+pub(crate) fn verify_preview(plan: &folders::Preview, revision: &str) -> Result<(), ApiError> {
+    if plan.revision() != revision {
+        return Err((
+            StatusCode::CONFLICT,
+            "The folders changed. Review the updated preview first.",
+        ));
+    }
+    Ok(())
+}
+
+async fn organize_folders(
+    State(app): State<App>,
+    Json(input): Json<FolderRevision>,
+) -> Result<Json<folders::Report>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let plan = selected_preview(app.folders.paths())?;
+        verify_preview(&plan, &input.revision)?;
+        let mut report = folders::organize_preview(plan).map_err(folder_error)?;
+        if let Ok(db) = app.db.lock() {
+            receipts::remember(&db, &mut report);
+        }
+        Ok(Json(report))
+    })
+    .await
+    .map_err(folder_error)?
 }
 
 async fn sample_folders(State(app): State<App>) -> Result<Json<folders::Report>, ApiError> {
-    tokio::task::spawn_blocking(move || folders::sample(&app.demo_dir))
-        .await
-        .map_err(folder_error)?
-        .map(Json)
-        .map_err(folder_error)
+    tokio::task::spawn_blocking(move || {
+        let mut report = folders::sample(&app.demo_dir).map_err(folder_error)?;
+        if let Ok(db) = app.db.lock() {
+            receipts::remember(&db, &mut report);
+        }
+        Ok(Json(report))
+    })
+    .await
+    .map_err(folder_error)?
 }
 
 fn folder_error(error: impl std::fmt::Display) -> ApiError {
@@ -370,6 +429,23 @@ fn folder_error(error: impl std::fmt::Display) -> ApiError {
 }
 
 impl Chat {
+    pub(crate) async fn apply_rule(&mut self, app: &App) -> Result<(), ApiError> {
+        if let Some(id) = self.profile_id.take()
+            && let Some(rule) = receipts::load_agent_rule(app.db.clone(), id).await?
+        {
+            self.instruction
+                .push_str("\n\nSaved rule for this agent:\n");
+            self.instruction.push_str(&rule);
+        }
+        if let Some(id) = self.job_id.take()
+            && let Some(rule) = receipts::load_job_rule(app.db.clone(), id).await?
+        {
+            self.instruction.push_str("\n\nSaved rule for this job:\n");
+            self.instruction.push_str(&rule);
+        }
+        Ok(())
+    }
+
     pub(crate) fn into_request(
         self,
     ) -> Result<(reqwest::Url, String, Vec<serde_json::Value>), ApiError> {
@@ -410,7 +486,8 @@ impl Chat {
     }
 }
 
-async fn chat(State(app): State<App>, Json(chat): Json<Chat>) -> Result<Response, ApiError> {
+async fn chat(State(app): State<App>, Json(mut chat): Json<Chat>) -> Result<Response, ApiError> {
+    chat.apply_rule(&app).await?;
     let api_key = chat.api_key.clone();
     let (endpoint, model, messages) = chat.into_request()?;
     let provider = provider(

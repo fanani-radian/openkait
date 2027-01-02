@@ -1,5 +1,5 @@
 use crate::{
-    folders,
+    folders, receipts,
     server::{ApiError, App},
 };
 use axum::{
@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -44,6 +44,8 @@ pub(crate) fn migrate(db: &mut Connection) -> rusqlite::Result<()> {
 pub(crate) struct Board {
     jobs: Vec<Job>,
     runs: Vec<Run>,
+    summary: Option<Run>,
+    pdf_preview: folders::Preview,
 }
 
 #[derive(Serialize)]
@@ -52,6 +54,7 @@ struct Job {
     cadence: String,
     enabled: bool,
     next_due: Option<i64>,
+    rule: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -62,6 +65,9 @@ struct Run {
     status: String,
     created_at: i64,
     result: Option<String>,
+    output_id: Option<String>,
+    can_undo: bool,
+    files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,7 +163,8 @@ pub(crate) fn start_scheduler(db: &Database) {
 pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiError> {
     database(app.db, |db| {
         let mut settings = db
-            .prepare("SELECT id, cadence, enabled, next_due FROM jobs")
+            .prepare("SELECT id, cadence, enabled, next_due, rule FROM jobs
+                      LEFT JOIN next_rules ON scope = 'job' AND target = jobs.id")
             .map_err(error)?;
         let jobs = settings
             .query_map([], |row| {
@@ -166,6 +173,7 @@ pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiErro
                     cadence: row.get(1)?,
                     enabled: row.get(2)?,
                     next_due: row.get(3)?,
+                    rule: row.get(4)?,
                 })
             })
             .map_err(error)?
@@ -173,9 +181,12 @@ pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiErro
             .map_err(error)?;
         let mut history = db
             .prepare(
-                "SELECT id, job_id, origin, status, created_at, result FROM job_runs
+                "SELECT id, job_id, origin, status, created_at, result, job_receipts.receipt_id,
+                    receipt_copies.receipt_id IS NOT NULL, receipt_copies.manifest FROM job_runs
+             LEFT JOIN job_receipts ON job_receipts.run_id = job_runs.id
+             LEFT JOIN receipt_copies ON receipt_copies.receipt_id = job_receipts.receipt_id
              ORDER BY CASE status WHEN 'needs_approval' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,
-                      created_at DESC, rowid DESC LIMIT 50",
+                      created_at DESC, job_runs.rowid DESC LIMIT 50",
             )
             .map_err(error)?;
         let runs = history
@@ -187,12 +198,25 @@ pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiErro
                     status: row.get(3)?,
                     created_at: row.get(4)?,
                     result: row.get(5)?,
+                    output_id: row.get(6)?,
+                    can_undo: row.get(7)?,
+                    files: row.get::<_, Option<String>>(8)?
+                        .and_then(|manifest| serde_json::from_str::<Vec<folders::CopyRecord>>(&manifest).ok())
+                        .unwrap_or_default().into_iter().take(8).map(|record| record.name).collect(),
                 })
             })
             .map_err(error)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(error)?;
-        Ok(Json(Board { jobs, runs }))
+        let summary = db.query_row(
+            "SELECT id, job_id, origin, status, created_at, result FROM job_runs
+             WHERE job_id = 'summary' AND status = 'done' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            [], |row| Ok(Run {
+                id: row.get(0)?, job_id: row.get(1)?, origin: row.get(2)?, status: row.get(3)?,
+                created_at: row.get(4)?, result: row.get(5)?, output_id: None, can_undo: false, files: Vec::new(),
+            }),
+        ).optional().map_err(error)?;
+        Ok(Json(Board { jobs, runs, summary, pdf_preview: folders::sample_preview() }))
     })
     .await
 }
@@ -274,39 +298,56 @@ async fn execute_run(
             claim(&connection, &id)?
         };
         let outcome = run_sample(&demo, &job);
-        let (status, report) = match outcome {
-            Ok(report) => ("done", report),
+        let (status, result, mut receipt) = match outcome {
+            Ok((result, receipt)) => ("done", result, receipt),
             Err(err) => {
                 eprintln!("Job run: {err}");
                 (
                     "failed",
                     "Could not complete the sample job. Check local storage and try again."
                         .to_owned(),
+                    None,
                 )
             }
         };
-        db.lock()
-            .map_err(error)?
-            .execute(
-                "UPDATE job_runs SET status = ?1, result = ?2 WHERE id = ?3 AND status = 'running'",
-                params![status, report, id],
-            )
-            .map_err(error)?;
+        let mut db = db.lock().map_err(error)?;
+        let tx = db.transaction().map_err(error)?;
+        if let Some(receipt) = &mut receipt {
+            receipts::remember(&tx, receipt);
+            if let Some(output_id) = receipt.output_id {
+                tx.execute(
+                    "INSERT INTO job_receipts (run_id, receipt_id) VALUES (?1, ?2)",
+                    params![id, output_id.to_string()],
+                )
+                .map_err(error)?;
+            }
+        }
+        tx.execute(
+            "UPDATE job_runs SET status = ?1, result = ?2 WHERE id = ?3 AND status = 'running'",
+            params![status, result, id],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
     .map_err(error)?
 }
 
-fn run_sample(demo: &std::path::Path, job: &str) -> std::io::Result<String> {
+fn run_sample(
+    demo: &std::path::Path,
+    job: &str,
+) -> std::io::Result<(String, Option<folders::Report>)> {
     match job {
         "pdfs" => {
             let report = folders::sample(demo)?;
-            if report.failed > 0 { return Err(std::io::Error::other("Sample PDFs could not be copied.")); }
-            Ok(format!("{} sample PDFs copied into monthly folders.\nSaved to {}", report.copied, report.paths.output.unwrap_or_default().display()))
+            Ok((format!("{} sample PDFs copied into monthly folders.{}",
+                report.copied,
+                if report.failed > 0 { " Some files could not be copied." } else { "" }),
+                Some(report)))
         }
-        "sales" => Ok("Sample inquiry: A customer needs two replacement pumps this month.\n\nDraft reply: Thanks for reaching out. Could you share the pump model, delivery location, and target date so we can confirm availability?".to_owned()),
-        "summary" => Ok("Sample daily summary\n• Two orders ready for review\n• One delivery awaiting a tracking number\n• Next step: confirm the delivery update".to_owned()),
+        "sales" => Ok(("Sample inquiry: A customer needs two replacement pumps this month.\n\nDraft reply: Thanks for reaching out. Could you share the pump model, delivery location, and target date so we can confirm availability?".to_owned(), None)),
+        "summary" => Ok(("Sample daily summary\n• Two orders ready for review\n• One delivery awaiting a tracking number\n• Next step: confirm the delivery update".to_owned(), None)),
         _ => Err(std::io::Error::other("Unknown sample job.")),
     }
 }
@@ -446,6 +487,27 @@ mod tests {
                 .count(),
             1
         );
+        let board: serde_json::Value = client
+            .get(format!("{origin}api/jobs"))
+            .header("x-openkait-session", token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let run = board["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|run| run["id"] == "pending")
+            .unwrap();
+        assert_eq!(run["status"], "done");
+        assert_eq!(run["can_undo"], true);
+        assert!(run["output_id"].is_string());
+        assert_eq!(board["pdf_preview"]["changes"].as_array().unwrap().len(), 3);
         server.abort();
     }
 }

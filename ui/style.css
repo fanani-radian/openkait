@@ -213,3 +213,53 @@ body[data-view="first-run"] .app-bar { display: flex; padding: 10px 18px; backgr
 #morning-brief header { display: flex; align-items: start; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 #morning-brief h2 { font-size: 16px; }
 #brief-body { white-space: pre-line; margin-top: 5px; }
+
+#show-routines { display: flex; justify-content: space-between; gap: 6px; }
+#active-routine-count { font-weight: 600; }
+#brief-today { margin-top: 3px; }
+.sample-label {
+  display: inline-block;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11px;
+  vertical-align: middle;
+}
+.today-routines { margin-top: 18px; }
+.today-routines h2 { font-size: 16px; }
+#today-routines { justify-items: start; gap: 4px; }
+.copy-preview {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  min-width: 0;
+}
+[data-theme="dark"] .copy-preview { background: var(--surface); }
+.copy-preview > p { color: var(--muted); font-size: 12px; margin: 0 0 5px; }
+.ba-grid { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); align-items: center; gap: 7px; }
+.ba-grid strong { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ba-grid > div:last-child strong { color: var(--accent); }
+.ba-grid ul, .copy-preview details ul { list-style: none; padding: 0; margin: 4px 0 0; font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+.ba-arrow { text-align: center; color: var(--muted); }
+.copy-preview details { margin-top: 7px; font-size: 12px; }
+.next-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 10px; }
+.next-rule label { flex: 1 1 15rem; display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.next-rule input { flex: 1; background: var(--raised); }
+.next-rule button[type="submit"] { border-color: var(--accent); color: var(--accent); }
+.next-rule .rule-chip { background: var(--accent-soft); border: 1px solid var(--accent); font-size: 12px; max-width: 100%; overflow-wrap: anywhere; }
+.next-rule p { color: var(--muted); font-size: 12px; }
+.next-rule p:empty { display: none; }
+.job-rule-note { margin: 6px 0 10px; font-size: 12px; }
+@media (max-width: 480px) {
+  .ba-grid { grid-template-columns: minmax(0, 1fr); }
+  .ba-arrow { display: none; }
+  .next-rule label { align-items: stretch; flex-direction: column; }
+}
+.next-rule .saved-rule:has(button[hidden]) { display: none; }
+.next-rule .saved-rule { flex-basis: 100%; }
+.run-receipt { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; margin-block: 8px; padding: 12px; }
+.run-receipt > .actions { justify-content: end; }
