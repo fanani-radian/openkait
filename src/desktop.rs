@@ -60,7 +60,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
     let navigation = Arc::clone(&workspace_url);
     let webview = WebViewBuilder::new()
         .with_html(startup)
-        .with_background_color((250, 249, 247, 255))
+        .with_background_color((250, 250, 250, 255))
         .with_navigation_handler(move |target| {
             if target == "about:blank" {
                 return true;

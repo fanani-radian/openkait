@@ -64,7 +64,8 @@ function showView(view) {
     element("view-" + name).hidden = name !== view;
   }
   for (const button of document.querySelectorAll("[data-workspace-nav] [data-view]")) {
-    button.setAttribute("aria-current", String(button.dataset.view === view));
+    if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   }
   closeSidebar();
 }
@@ -114,6 +115,7 @@ function renderThreads() {
   for (const thread of items) {
     const profile = workspace.profiles.find((item) => item.id === thread.profile_id);
     const current = thread === activeThread;
+    if (!thread.messages.length && !(current && runStatus)) continue;
     const title = (current && runTitle) || titleFor(thread);
     if (query && ![title, profile.name].some((value) => value.toLowerCase().includes(query)) && !(current && runStatus)) continue;
     const button = document.createElement("button");
@@ -157,13 +159,15 @@ function renderThreads() {
 function renderAgentActivity(query) {
   const list = element("agent-activity");
   list.replaceChildren();
+  element("agent-count").textContent = workspace.profiles.length;
   for (const profile of workspace.profiles) {
     const role = profile.instruction.trim().split(/[.!?\n]/)[0].trim();
     if (query && ![profile.name, role].some((value) => value.toLowerCase().includes(query))) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "thread-row";
+    button.className = "thread-row agent-row";
     button.disabled = busy && profile.id !== workspace.active;
+    if (profile.id === workspace.active) button.setAttribute("aria-current", "true");
     const name = document.createElement("span");
     name.className = "thread-title";
     name.textContent = profile.name;
@@ -172,14 +176,24 @@ function renderAgentActivity(query) {
     const detail = document.createElement("span");
     detail.textContent = role;
     meta.append(detail);
-    if (profile.id === workspace.active && runStatus) {
-      const state = document.createElement("span");
-      state.className = "thread-state";
-      state.dataset.state = runStatus;
-      state.textContent = runStatus;
-      meta.append(state);
-    }
-    button.append(name, meta);
+    const agentStatus = (profile.id === workspace.active && runStatus) || "Idle";
+    const state = document.createElement("span");
+    state.className = "thread-state";
+    state.dataset.state = agentStatus;
+    state.textContent = agentStatus;
+    meta.append(state);
+    const initials = document.createElement("span");
+    initials.className = "agent-initials";
+    initials.setAttribute("aria-hidden", "true");
+    const words = profile.name.trim().split(/\s+/);
+    const letters = words.length > 1
+      ? words.slice(0, 2).map((word) => Array.from(word)[0])
+      : Array.from(words[0]).slice(0, 2);
+    initials.textContent = letters.join("").toLocaleUpperCase();
+    const copy = document.createElement("span");
+    copy.className = "agent-copy";
+    copy.append(name, meta);
+    button.append(initials, copy);
     button.addEventListener("click", () => {
       showView("chat");
       if (profile.id !== workspace.active) changeWorkspace(withThreadFor(workspace, profile.id));
@@ -208,7 +222,20 @@ async function changeWorkspace(next) {
   }
 }
 
-element("chat-search").addEventListener("input", renderThreads);
+element("chat-search").addEventListener("input", () => {
+  if (element("chat-search").value.trim()) {
+    for (const id of ["rail-agents", "rail-recent"]) element(id).open = true;
+  }
+  renderThreads();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey)
+      || activeView === "first-run" || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  element("activity").classList.add("is-open");
+  element("show-activity").setAttribute("aria-expanded", "true");
+  element("chat-search").focus();
+});
 element("show-activity").addEventListener("click", () => {
   const opened = element("activity").classList.toggle("is-open");
   element("show-activity").setAttribute("aria-expanded", String(opened));
@@ -253,7 +280,7 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle", "skip-first-run", "try-starter", "mobile-settings", "mobile-theme"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle", "skip-first-run", "try-starter", "mobile-settings", "mobile-theme", "add-agent"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
@@ -362,6 +389,10 @@ for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => element(button.dataset.close).close());
 }
 element("show-agents").addEventListener("click", () => element("agents").showModal());
+element("add-agent").addEventListener("click", () => {
+  closeSidebar();
+  openEditor();
+});
 element("chat-agents").addEventListener("click", () => element("agents").showModal());
 for (const id of ["new", "edit"]) {
   element(id).addEventListener("click", () => {

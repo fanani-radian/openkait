@@ -20,28 +20,33 @@
       <h2 id="activity-title" class="brand">Open<span>KAIT</span></h2>
       <button id="new-chat" type="button" disabled>New chat</button>
     </div>
-    <nav id="section-nav" aria-label="Workspace" data-workspace-nav>
-      <button type="button" data-view="inbox">Inbox<span id="jobs-notice" hidden></span></button>
-      <button type="button" data-view="chat">Chat</button>
-      <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
-      <button type="button" id="show-routines" data-view="routines">Routines</button>
-      <button type="button" id="show-agents" disabled>Agents</button>
-    </nav>
     <label class="visually-hidden" for="chat-search">Search chats, jobs and agents</label>
-    <input id="chat-search" type="search" placeholder="Search">
-    <section id="rail-attention" aria-labelledby="attention-title" hidden>
-      <h3 id="attention-title">Needs your OK</h3>
+    <input id="chat-search" type="search" placeholder="Search chats, jobs and agents" aria-keyshortcuts="Control+k Meta+k">
+    <details id="rail-attention" open hidden>
+      <summary>Needs your OK <span id="approval-count"></span></summary>
       <nav id="attention-list" aria-label="Waiting for approval"></nav>
-    </section>
-    <section id="rail-recent" aria-labelledby="recent-title">
-      <h3 id="recent-title">Active &amp; recent</h3>
+    </details>
+    <details open>
+      <summary>Workspace</summary>
+      <nav id="section-nav" aria-label="Workspace" data-workspace-nav>
+        <button type="button" data-view="inbox">Inbox<span id="jobs-notice" hidden></span></button>
+        <button type="button" data-view="chat">Chat</button>
+        <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
+        <button type="button" id="show-routines" data-view="routines">Routines</button>
+        <button type="button" id="show-agents" disabled>Agents</button>
+      </nav>
+    </details>
+    <details id="rail-agents" open>
+      <summary>My team <span id="agent-count"></span></summary>
+      <nav id="agent-activity" aria-label="Your agents"></nav>
+      <button type="button" id="add-agent" class="text-button" disabled>Add agent</button>
+    </details>
+    <nav id="job-search-results" aria-label="Matching jobs" hidden></nav>
+    <details id="rail-recent" open>
+      <summary>Recent</summary>
       <nav id="thread-list" aria-label="Chat list"></nav>
       <nav id="job-activity" aria-label="Job activity"></nav>
-    </section>
-    <section id="rail-agents" aria-labelledby="rail-agents-title">
-      <h3 id="rail-agents-title">Your agents</h3>
-      <nav id="agent-activity" aria-label="Your agents"></nav>
-    </section>
+    </details>
     <footer class="sidebar-footer">
       <button type="button" id="show-model" disabled>Settings</button>
       <button type="button" id="theme-toggle" aria-pressed="false">Dark theme</button>
@@ -109,20 +114,25 @@
     </div>
   </main>
   <main id="view-inbox" class="main-stage stage-scroll">
-    <header class="stage-header"><h1>Inbox</h1><button type="button" data-view="jobs">Browse jobs</button></header>
+    <header class="stage-header"><h1>Inbox</h1><button type="button" data-jobs-page="all">Browse jobs</button></header>
     <div class="stage-content">
+      <section id="morning-brief" aria-labelledby="brief-title" hidden>
+        <header><div><h2 id="brief-title">Morning brief</h2><p id="brief-date" class="muted"></p></div><button id="view-brief" type="button">Open summary</button></header>
+        <p id="brief-body"></p>
+      </section>
       <h2 id="inbox-heading">Needs your OK</h2>
       <p class="muted" id="inbox-intro">Checking for pending approvals…</p>
       <p id="inbox-feedback" class="job-feedback" role="status"></p>
       <section id="inbox-approvals" class="stage-list" aria-label="Approvals"></section>
       <section class="recent-results"><h2>Recent results</h2><div id="inbox-results" class="stage-list"></div></section>
-      <div class="quick-starters" aria-label="Quick starters">
-        <button type="button" class="text-button" data-job-open="pdfs">Try Organize PDFs</button><button type="button" class="text-button" data-job-open="sales">Draft a sales reply</button>
-      </div>
+
     </div>
   </main>
   <main id="view-routines" class="main-stage stage-scroll" hidden>
-    <header class="stage-header"><h1>Routines</h1><button type="button" data-view="jobs">Browse jobs</button></header>
+    <header class="stage-header">
+      <h1>Routines</h1>
+      <nav class="jobs-tabs" aria-label="Jobs and routines"><button type="button" data-jobs-page="all">All jobs</button><button type="button" data-jobs-page="card" disabled>Work card</button><button type="button" data-view="routines" aria-current="page">Routines</button></nav>
+    </header>
     <div class="stage-content">
       <p class="muted">Due routines appear in your inbox. They run only when you approve.</p>
       <section class="routine-week-section"><h2>Next seven days</h2><div id="routine-week"></div></section>
@@ -132,7 +142,10 @@
   </main>
 
   <main id="view-jobs" class="main-stage stage-scroll" hidden>
-    <header class="stage-header"><h1 id="jobs-title">Jobs</h1><button type="button" data-view="routines">My routines</button></header>
+    <header class="stage-header">
+      <h1 id="jobs-title">Jobs</h1>
+      <nav class="jobs-tabs" aria-label="Jobs and routines"><button type="button" data-jobs-page="all" aria-current="page">All jobs</button><button type="button" data-jobs-page="card" disabled>Work card</button><button type="button" data-view="routines">Routines</button></nav>
+    </header>
     <div class="stage-content">
     <p class="muted">Try a job with sample data before turning on a routine.</p>
     <div id="job-gallery" aria-label="Job templates"></div>

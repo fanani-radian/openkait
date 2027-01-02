@@ -14,3 +14,10 @@ Out of scope are a coding-agent hub, Electron, and developer-first setup that re
 ## Design v2 follow-up for existing screens
 
 Apply the single sidebar to the Inbox, Jobs and Routines views. Flatten the Inbox results, work card and run history, and replace status pills with short labels. Bring the same neutral palette to these views when revising their layout. Move Agents and Settings to full pages in the next slice, including provider presets and a System theme option.
+
+## Next features for everyday work
+
+- Extend the Morning Brief with an exact before-and-after preview. Add undo for copies the app can verify it created. Let people explicitly save a correction as an agent rule.
+- Turn a sample file or pasted example into a proposed work card. Add plain-English schedule choices and keep the result preview and approval steps.
+- Bundle role packs that can be tried with sample data. Share them in one validated file that excludes credentials and private work.
+- Add usage estimates and spending limits once providers report comparable usage. Add messaging and voice after the connector vault supports scoped permissions.

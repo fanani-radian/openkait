@@ -12,6 +12,7 @@ const runStates = {
   failed: "Failed",
 };
 let selectedJob = "";
+let lastJob = "";
 let jobBoard;
 let boardVersion = "";
 let jobBusy = false;
@@ -63,6 +64,14 @@ async function refreshJobs(force = false) {
 function renderJobs() {
   if (!jobBoard) return;
   renderGallery();
+  element("job-gallery").hidden = Boolean(selectedJob);
+  for (const control of document.querySelectorAll("[data-jobs-page]")) {
+    const onJobsPage = control.closest("main").id === "view-jobs";
+    const selected = control.dataset.jobsPage === (selectedJob ? "card" : "all");
+    if (onJobsPage && selected) control.setAttribute("aria-current", "page");
+    else control.removeAttribute("aria-current");
+    if (control.dataset.jobsPage === "card") control.disabled = !lastJob;
+  }
   element("job-card").hidden = !selectedJob;
   element("job-history").hidden = true;
   if (!selectedJob) {
@@ -81,9 +90,6 @@ function renderJobs() {
   element("job-toggle").textContent = job.enabled ? "Turn off" : "Turn on";
   element("job-next").textContent = job.next_due ? "Next check " + jobDate(job.next_due) : job.cadence === "manual" ? "Choose Daily or Weekly to turn on a routine" : "Routine is off";
   element("job-card").hidden = false;
-  for (const button of element("job-gallery").children) {
-    button.setAttribute("aria-pressed", String(button.dataset.job === selectedJob));
-  }
   const history = element("job-runs");
   history.replaceChildren();
   const rows = jobBoard.runs.filter(({job_id}) => job_id === selectedJob);
@@ -141,11 +147,10 @@ function tryJob(id) {
 function renderGallery() {
   const gallery = element("job-gallery");
   gallery.replaceChildren();
-  for (const [id, [name, from, task, output]] of Object.entries(templates)) {
+  for (const [id, [name, , task]] of Object.entries(templates)) {
     const card = document.createElement("article");
     const job = jobBoard.jobs.find((item) => item.id === id);
     card.className = "template-card";
-    card.dataset.selected = String(id === selectedJob);
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(statusAction("Open card", () => openJobs(id)), statusAction("Try once", () => {
@@ -153,7 +158,6 @@ function renderGallery() {
       tryJob(id);
     }, true));
     card.append(jobText("h3", name), jobText("p", task, "muted"),
-      jobText("p", from + " → " + output, "template-io"),
       jobText("small", job.enabled && job.cadence !== "manual" ? job.cadence + " · On" : "Manual", "muted"), actions);
     gallery.append(card);
   }
@@ -174,10 +178,22 @@ function renderJobActivity() {
   list.replaceChildren();
   for (const entry of attention.querySelectorAll("[data-job-run]")) entry.remove();
   const query = element("chat-search").value.trim().toLowerCase();
+  const search = element("job-search-results");
+  search.replaceChildren();
+  if (query) {
+    for (const { id } of jobBoard?.jobs ?? []) {
+      const [name] = templates[id];
+      if (!templates[id].some((value) => value.toLowerCase().includes(query))) continue;
+      const button = statusAction("Open " + name + " work card", () => openJobs(id));
+      button.className = "job-activity-row";
+      search.append(button);
+    }
+  }
+  search.hidden = !search.childElementCount;
   for (const run of jobBoard?.runs ?? []) {
     const name = templates[run.job_id][0];
     const pending = run.status === "needs_approval";
-    if (query && !name.toLowerCase().includes(query)) continue;
+    if (query && !pending && !name.toLowerCase().includes(query)) continue;
     if (!pending && list.childElementCount >= 5) continue;
     const button = statusAction(name, () => openJobs(run.job_id, run.id));
     button.className = "job-activity-row";
@@ -186,6 +202,7 @@ function renderJobActivity() {
     (pending ? attention : list).append(button);
   }
   element("rail-attention").hidden = attention.childElementCount === 0;
+  element("approval-count").textContent = count;
   element("rail-recent").hidden = !list.childElementCount && !element("thread-list").childElementCount;
 }
 
@@ -209,6 +226,13 @@ function renderInbox() {
     approvals.prepend(card);
   }
   const results = jobBoard?.runs.filter((run) => run.status === "done" || run.status === "failed").slice(0, 3) ?? [];
+  const recentSummary = jobBoard?.runs.find((run) => run.job_id === "summary" && run.status === "done" && run.result);
+  element("morning-brief").hidden = !recentSummary;
+  if (recentSummary) {
+    element("brief-date").textContent = "Sample summary · " + jobDate(recentSummary.created_at);
+    element("brief-body").textContent = recentSummary.result.split("\n").slice(1, 3).join("\n");
+    element("view-brief").onclick = () => openJobs("summary", recentSummary.id);
+  }
   const latest = element("inbox-results");
   latest.replaceChildren(...results.map((run) => renderRun(run, true)));
   if (!results.length) latest.append(jobText("p", "Results will appear here after you run a job.", "muted"));
@@ -253,6 +277,7 @@ function renderRoutines() {
 
 async function openJobs(job = "", runId) {
   selectedJob = job;
+  if (job) lastJob = job;
   const version = ++jobOpenVersion;
   showView("jobs");
   showJobFeedback("");
@@ -291,6 +316,9 @@ function configureJob(id, cadence, enabled) {
 }
 
 element("show-jobs").addEventListener("click", () => openJobs());
+for (const control of document.querySelectorAll("[data-jobs-page]")) {
+  control.addEventListener("click", () => openJobs(control.dataset.jobsPage === "card" ? lastJob : ""));
+}
 for (const button of document.querySelectorAll("[data-job-open]")) {
   button.addEventListener("click", () => openJobs(button.dataset.jobOpen));
 }
