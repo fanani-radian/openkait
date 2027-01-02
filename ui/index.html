@@ -6,6 +6,7 @@
   <title>OpenKAIT</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/jobs.js" defer></script>
 </head>
 <body>
   <header class="app-bar">
@@ -14,6 +15,7 @@
       <div class="brand">Open<span>KAIT</span></div>
     </div>
     <div class="toolbar">
+      <button id="show-jobs" type="button">Jobs<span id="jobs-notice" aria-hidden="true" hidden></span></button>
       <button id="show-agents" type="button" disabled>Agents</button>
       <button id="show-model" type="button" disabled>Model setup</button>
     </div>
@@ -27,6 +29,10 @@
     <label class="visually-hidden" for="chat-search">Search chats</label>
     <input id="chat-search" type="search" placeholder="Search chats">
     <nav id="thread-list" aria-label="Chat list"></nav>
+    <section id="sidebar-jobs" aria-labelledby="sidebar-jobs-heading" hidden>
+      <h2 id="sidebar-jobs-heading">Job activity</h2>
+      <nav id="job-activity" aria-label="Job activity"></nav>
+    </section>
   </aside>
   <main>
     <div class="chat-heading">
@@ -63,6 +69,32 @@
     <button type="button" id="folder-shortcut" class="text-button" hidden>Organize PDFs</button>
   </main>
   </div>
+  <dialog id="jobs" aria-labelledby="jobs-title">
+    <div class="dialog-heading"><h2 id="jobs-title">Jobs</h2><button type="button" data-close="jobs">Close</button></div>
+    <p class="muted">Choose a template to try. Scheduled runs wait for your approval.</p>
+    <div id="job-gallery" aria-label="Job templates"></div>
+    <section id="job-card" aria-label="Selected job" hidden>
+      <h3 id="job-title"></h3>
+      <dl id="job-details">
+        <div><dt>From</dt><dd id="job-from"></dd></div>
+        <div><dt>Task</dt><dd id="job-task"></dd></div>
+        <div><dt>Output</dt><dd id="job-output"></dd></div>
+        <div><dt><label for="job-cadence">When</label></dt><dd>
+          <select id="job-cadence"><option value="manual">Manual</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
+          <small id="job-next"></small>
+        </dd></div>
+      </dl>
+      <div class="actions">
+        <button id="job-toggle" type="button">Turn on</button>
+        <button id="job-try" type="button" class="primary">Try once</button>
+      </div>
+    </section>
+    <p id="job-feedback" role="status"></p>
+    <section id="job-history" aria-labelledby="job-history-title" hidden>
+      <h3 id="job-history-title">Run history</h3>
+      <div id="job-runs"></div>
+    </section>
+  </dialog>
   <dialog id="agents">
     <div class="dialog-heading"><h2>Agents</h2><button type="button" data-close="agents">Close</button></div>
     <nav id="profiles" aria-label="Agents"></nav>

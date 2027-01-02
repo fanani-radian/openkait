@@ -1,5 +1,5 @@
-use crate::agent;
 use crate::folders::{self, Folders};
+use crate::{agent, jobs};
 use axum::{
     Json, Router,
     body::Body,
@@ -27,7 +27,7 @@ pub(crate) struct App {
     pub(crate) folders: Folders,
     pub(crate) demo_dir: PathBuf,
     pub(crate) pending: agent::PendingRuns,
-    db: Arc<Mutex<Connection>>,
+    pub(crate) db: Arc<Mutex<Connection>>,
     pub(crate) client: reqwest::Client,
 }
 
@@ -97,7 +97,7 @@ pub async fn start(
     path: PathBuf,
     folders: Folders,
 ) -> Result<(TcpListener, Router, String), Box<dyn Error + Send + Sync>> {
-    let db = Connection::open(&path)?;
+    let mut db = Connection::open(&path)?;
     db.execute_batch(
         "PRAGMA busy_timeout = 5000;
          CREATE TABLE IF NOT EXISTS workspace (
@@ -106,6 +106,7 @@ pub async fn start(
            data TEXT NOT NULL
          );",
     )?;
+    jobs::migrate(&mut db)?;
     let app = App {
         session: Uuid::new_v4().to_string(),
         folders,
@@ -119,10 +120,15 @@ pub async fn start(
             .build()?,
     };
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    jobs::start_scheduler(&app.db);
     let url = format!("http://{}/#{}", listener.local_addr()?, app.session);
     let api = Router::new()
         .route("/api/workspace", get(workspace).put(save_workspace))
         .route("/api/chat", post(chat))
+        .route("/api/jobs", get(jobs::board))
+        .route("/api/jobs/{id}", axum::routing::put(jobs::configure))
+        .route("/api/jobs/{id}/try", post(jobs::try_once))
+        .route("/api/job-runs/{id}/approve", post(jobs::approve))
         .route("/api/agent", post(agent::start))
         .route("/api/agent/{id}", post(agent::decide))
         .route("/api/folders", get(folder_paths).post(organize_folders))
@@ -139,6 +145,15 @@ pub async fn start(
                 (
                     [(header::CONTENT_TYPE, "text/css")],
                     include_str!("../ui/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/jobs.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/jobs.js"),
                 )
             }),
         )

@@ -18,6 +18,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: node --check ui/app.js
+      - run: node --check ui/jobs.js
   windows:
     runs-on: windows-latest
     steps:

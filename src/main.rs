@@ -4,6 +4,7 @@ mod agent;
 #[cfg(windows)]
 mod desktop;
 mod folders;
+mod jobs;
 mod server;
 
 use std::{error::Error, path::PathBuf};

@@ -1,0 +1,12 @@
+# OpenKAIT roadmap
+
+OpenKAIT is an English-first, MIT-licensed Rust desktop app for people who want to pick a job, try it, and see the result. [Syka Code](https://github.com/Syka-Code/syka-code) is a reference for feature ideas. OpenKAIT implements its own design, text, assets, and code.
+
+1. **Templates and a gallery.** Start with a bundled gallery and sample inputs. Later, let people share versioned job templates with examples and declared permissions.
+2. **Scheduled routines.** Show each job as From, Task, Output, and When. A due routine appears in the approval queue while OpenKAIT is running. The schedule itself grants no permission to act.
+3. **Proactive assistance.** Surface suggested follow-ups in the sidebar. Require explicit approval before sending, writing files, or acting in an external app.
+4. **Connector vault.** Let users connect accounts once, choose which jobs can use each connection, and revoke access. Keep credentials in the OS credential store.
+5. **Result widgets.** Give recurring jobs a compact result view with receipts, source links, and a route back to the job.
+6. **Voice.** Explore voice input and readouts after the click-and-chat workflow is stable.
+
+Out of scope are a coding-agent hub, Electron, and developer-first setup that requires users to manage terminals or write configuration. The Windows shell uses WebView2 and the Rust runtime owns scheduling, approvals, and local state.
