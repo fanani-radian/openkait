@@ -10,31 +10,25 @@
 </head>
 <body>
   <header class="app-bar">
-    <div class="brand-group">
-      <button id="show-activity" type="button" aria-controls="activity" aria-expanded="false">Activity</button>
-      <div class="brand">Open<span>KAIT</span></div>
-    </div>
-    <div class="toolbar"><button id="theme-toggle" type="button" aria-pressed="false">Dark theme</button></div>
+    <button id="show-activity" type="button" aria-controls="activity" aria-expanded="false">Activity</button>
+    <div class="brand">Open<span>KAIT</span></div>
+    <button id="mobile-theme" type="button" aria-pressed="false">Dark theme</button>
   </header>
   <div class="desktop-layout">
-  <nav id="section-nav" aria-label="Workspace">
-    <button type="button" data-view="inbox"><span aria-hidden="true">⌂</span>Inbox<span id="jobs-notice" hidden></span></button>
-    <button type="button" data-view="chat"><span aria-hidden="true">◫</span>Chat</button>
-    <button type="button" id="show-jobs" data-view="jobs"><span aria-hidden="true">⊞</span>Jobs</button>
-    <button type="button" id="show-routines" data-view="routines"><span aria-hidden="true">◷</span>Routines</button>
-    <button type="button" id="show-agents" disabled><span aria-hidden="true">♙</span>Agents</button>
-    <button type="button" id="show-model" disabled><span aria-hidden="true">⚙</span>Settings</button>
-  </nav>
   <aside id="activity" aria-labelledby="activity-title">
     <div class="activity-header">
-      <h2 id="activity-title">Activity</h2>
-      <button id="new-chat" type="button" disabled>+ New chat</button>
+      <h2 id="activity-title" class="brand">Open<span>KAIT</span></h2>
+      <button id="new-chat" type="button" disabled>New chat</button>
     </div>
-    <label class="visually-hidden" for="chat-search">Search chats and jobs</label>
-    <input id="chat-search" type="search" placeholder="Search chats and jobs">
-    <div class="rail-filters" role="group" aria-label="Filter activity">
-      <button type="button" data-filter="all" aria-pressed="true">All</button><button type="button" data-filter="waiting" aria-pressed="false">Waiting</button><button type="button" data-filter="jobs" aria-pressed="false">Jobs</button><button type="button" data-filter="chats" aria-pressed="false">Chats</button>
-    </div>
+    <nav id="section-nav" aria-label="Workspace" data-workspace-nav>
+      <button type="button" data-view="inbox">Inbox<span id="jobs-notice" hidden></span></button>
+      <button type="button" data-view="chat">Chat</button>
+      <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
+      <button type="button" id="show-routines" data-view="routines">Routines</button>
+      <button type="button" id="show-agents" disabled>Agents</button>
+    </nav>
+    <label class="visually-hidden" for="chat-search">Search chats, jobs and agents</label>
+    <input id="chat-search" type="search" placeholder="Search">
     <section id="rail-attention" aria-labelledby="attention-title" hidden>
       <h3 id="attention-title">Needs your OK</h3>
       <nav id="attention-list" aria-label="Waiting for approval"></nav>
@@ -44,6 +38,14 @@
       <nav id="thread-list" aria-label="Chat list"></nav>
       <nav id="job-activity" aria-label="Job activity"></nav>
     </section>
+    <section id="rail-agents" aria-labelledby="rail-agents-title">
+      <h3 id="rail-agents-title">Your agents</h3>
+      <nav id="agent-activity" aria-label="Your agents"></nav>
+    </section>
+    <footer class="sidebar-footer">
+      <button type="button" id="show-model" disabled>Settings</button>
+      <button type="button" id="theme-toggle" aria-pressed="false">Dark theme</button>
+    </footer>
   </aside>
   <main id="view-chat" class="main-stage" hidden>
 
@@ -107,35 +109,32 @@
     </div>
   </main>
   <main id="view-inbox" class="main-stage stage-scroll">
-    <header class="stage-header"><h1>Attention Inbox</h1><button type="button" data-view="jobs">Browse jobs</button></header>
+    <header class="stage-header"><h1>Inbox</h1><button type="button" data-view="jobs">Browse jobs</button></header>
     <div class="stage-content">
       <h2 id="inbox-heading">Needs your OK</h2>
       <p class="muted" id="inbox-intro">Checking for pending approvals…</p>
       <p id="inbox-feedback" class="job-feedback" role="status"></p>
       <section id="inbox-approvals" class="stage-list" aria-label="Approvals"></section>
-      <div class="inbox-grid">
-        <section class="work-panel"><h2>Recent results</h2><div id="inbox-results" class="stage-list"></div></section>
-        <section class="work-panel"><h2>Quick starters</h2>
-          <div class="stage-list"><button type="button" data-job-open="pdfs">Organize PDFs</button><button type="button" data-job-open="sales">Draft a sales reply</button><button type="button" data-view="chat">Start a chat</button></div>
-        </section>
+      <section class="recent-results"><h2>Recent results</h2><div id="inbox-results" class="stage-list"></div></section>
+      <div class="quick-starters" aria-label="Quick starters">
+        <button type="button" class="text-button" data-job-open="pdfs">Try Organize PDFs</button><button type="button" class="text-button" data-job-open="sales">Draft a sales reply</button>
       </div>
     </div>
   </main>
   <main id="view-routines" class="main-stage stage-scroll" hidden>
     <header class="stage-header"><h1>Routines</h1><button type="button" data-view="jobs">Browse jobs</button></header>
     <div class="stage-content">
-      <div class="routine-note"><strong>Schedules wait for your approval</strong><p>When OpenKAIT is open, due routines appear in your inbox for review.</p></div>
-      <section class="work-panel"><h2>Next seven days</h2><div id="routine-week"></div></section>
+      <p class="muted">Due routines appear in your inbox. They run only when you approve.</p>
+      <section class="routine-week-section"><h2>Next seven days</h2><div id="routine-week"></div></section>
       <p id="routine-feedback" class="job-feedback" role="status"></p>
       <section id="routine-list" class="stage-list" aria-label="Routines"></section>
     </div>
   </main>
 
   <main id="view-jobs" class="main-stage stage-scroll" hidden>
-    <header class="stage-header"><h1 id="jobs-title">Jobs Gallery</h1><button type="button" data-view="routines">My routines</button></header>
+    <header class="stage-header"><h1 id="jobs-title">Jobs</h1><button type="button" data-view="routines">My routines</button></header>
     <div class="stage-content">
-    <h2>Pick a job and try it with samples</h2>
-    <p class="muted">See the result before turning on a routine.</p>
+    <p class="muted">Try a job with sample data before turning on a routine.</p>
     <div id="job-gallery" aria-label="Job templates"></div>
     <section id="job-card" aria-label="Selected job" hidden>
       <h3 id="job-title"></h3>
@@ -160,6 +159,12 @@
     </section>
     </div>
   </main>
+  <nav id="mobile-nav" aria-label="Workspace shortcuts" data-workspace-nav>
+    <button type="button" data-view="inbox">Inbox</button>
+    <button type="button" data-view="chat">Chat</button>
+    <button type="button" data-view="jobs">Jobs</button>
+    <button type="button" id="mobile-settings" disabled>Settings</button>
+  </nav>
   </div>
   <dialog id="agents">
     <div class="dialog-heading"><h2>Agents</h2><button type="button" data-close="agents">Close</button></div>

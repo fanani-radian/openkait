@@ -94,9 +94,9 @@ function renderJobs() {
 
 function runState(run) {
   const state = runStates[run.status];
-  const badge = jobText("span", state, "thread-state");
-  badge.dataset.state = state;
-  return badge;
+  const label = jobText("span", state, "thread-state");
+  label.dataset.state = state;
+  return label;
 }
 
 function statusAction(label, action, primary = false) {
@@ -146,16 +146,15 @@ function renderGallery() {
     const job = jobBoard.jobs.find((item) => item.id === id);
     card.className = "template-card";
     card.dataset.selected = String(id === selectedJob);
-    const chip = jobText("span", "Sample data", "sample-chip");
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(statusAction("Open card", () => openJobs(id)), statusAction("Try once", () => {
       openJobs(id);
       tryJob(id);
     }, true));
-    card.append(chip, jobText("h3", name), jobText("p", task, "muted"),
-      jobText("p", "From " + from + " · Output " + output, "template-io"),
-      jobText("small", job.enabled && job.cadence !== "manual" ? "Routine on · " + job.cadence : "Run on demand", "muted"), actions);
+    card.append(jobText("h3", name), jobText("p", task, "muted"),
+      jobText("p", from + " → " + output, "template-io"),
+      jobText("small", job.enabled && job.cadence !== "manual" ? job.cadence + " · On" : "Manual", "muted"), actions);
     gallery.append(card);
   }
 }
@@ -178,7 +177,6 @@ function renderJobActivity() {
   for (const run of jobBoard?.runs ?? []) {
     const name = templates[run.job_id][0];
     const pending = run.status === "needs_approval";
-    if (railFilter === "chats" || (railFilter === "waiting" && !pending)) continue;
     if (query && !name.toLowerCase().includes(query)) continue;
     if (!pending && list.childElementCount >= 5) continue;
     const button = statusAction(name, () => openJobs(run.job_id, run.id));
