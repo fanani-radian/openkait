@@ -60,6 +60,7 @@ let railFilter = "all";
 
 function showView(view) {
   activeView = view;
+  document.body.dataset.view = view;
   for (const name of ["inbox", "chat", "jobs", "routines", "first-run"]) {
     element("view-" + name).hidden = name !== view;
   }
@@ -147,7 +148,7 @@ function renderThreads() {
     button.addEventListener("click", () => {
       showView("chat");
       if (current) {
-        element(runStatus === "Needs approval" ? "review-tool" : busy ? "status" : "message").focus();
+        element(runStatus === "Needs approval" ? "tool-heading" : busy ? "status" : "message").focus();
       } else {
         changeWorkspace(selectThread(workspace, thread));
       }
@@ -276,10 +277,23 @@ function renderReceipt(receipt) {
   const card = document.createElement("article");
   card.className = "tool-receipt";
   const title = document.createElement("h3");
-  title.textContent = summarizeFolders(receipt);
+  title.textContent = receipt.copied + (receipt.copied === 1 ? " PDF copied" : " PDFs copied") + " · " + receipt.skipped + " skipped";
+  if (receipt.failed) title.textContent += " · " + receipt.failed + " could not be copied";
   const safety = document.createElement("p");
   safety.textContent = "Originals untouched";
-  card.append(title, safety);
+  const header = document.createElement("header");
+  const actions = document.createElement("div");
+  actions.className = "receipt-actions";
+  const routine = document.createElement("button");
+  routine.type = "button";
+  routine.textContent = "Set up a daily routine";
+  routine.addEventListener("click", async () => {
+    await openJobs("pdfs");
+    element("job-cadence").querySelector('[data-cadence="daily"]').focus();
+  });
+  actions.append(routine);
+  header.append(title, actions);
+  card.append(header, safety);
   if (receipt.files.length) {
     const files = document.createElement("ul");
     files.className = "receipt-files";
@@ -299,7 +313,7 @@ function renderReceipt(receipt) {
         command: "open_receipt_folder", token, id: receipt.output_id,
       }));
     });
-    card.append(open);
+    actions.append(open);
   }
   return card;
 }
@@ -520,6 +534,11 @@ element("composer").addEventListener("submit", async (event) => {
   }
 });
 
+const chatLog = element("chat-log");
+new ResizeObserver(() => {
+  if (!element("tool-approval").hidden) chatLog.scrollTop = chatLog.scrollHeight;
+}).observe(chatLog);
+
 let approveTool;
 function confirmTool() {
   runStatus = "Needs approval";
@@ -528,7 +547,7 @@ function confirmTool() {
   if (canPickFolders && !folderBusy) refreshFolders();
   const log = element("chat-log");
   log.scrollTop = log.scrollHeight;
-  element("review-tool").focus();
+  element("tool-heading").focus();
   return new Promise((resolve) => { approveTool = resolve; });
 }
 
@@ -552,7 +571,11 @@ async function initialize() {
     const response = await api("/api/workspace");
     const saved = await response.json();
     workspace = upgradeChats(saved || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
-    if (!saved) showView("first-run");
+    if (!saved) {
+      const hasRun = await api("/api/jobs").then((response) => response.json())
+        .then(({ runs }) => runs.length > 0).catch(() => false);
+      if (!hasRun) showView("first-run");
+    }
     applyTheme(workspace.theme === "dark");
     if (workspace.model_connection) {
       element("base").value = workspace.model_connection.base_url;
@@ -685,12 +708,13 @@ async function finishFirstRun(starter) {
       await tryJob(starter);
       element("job-history").scrollIntoView({ block: "nearest" });
     } else {
-      showView("inbox");
+      showView("chat");
     }
   } catch (error) {
     feedback.textContent = error.message;
   } finally {
     setBusy(false);
+    if (activeView === "chat") element("message").focus();
   }
 }
 

@@ -53,21 +53,21 @@
     <div id="chat-log">
       <section id="messages" aria-label="Conversation" tabindex="0"></section>
       <section id="tool-approval" hidden aria-labelledby="tool-heading">
-        <h2 id="tool-heading">Organize PDFs</h2>
+        <h2 id="tool-heading" tabindex="-1">Organize PDFs needs your OK</h2>
         <dl>
           <div><dt>Reads</dt><dd>Sample PDFs or a folder you choose</dd></div>
-          <div><dt>Does</dt><dd>Copies PDFs into folders by month</dd></div>
-          <div><dt>Safety</dt><dd>Originals stay untouched. Existing files are skipped.</dd></div>
+          <div><dt>Does</dt><dd>Copies PDFs into monthly folders</dd></div>
+          <div><dt>Safety</dt><dd>Originals stay in place. Existing files are skipped.</dd></div>
         </dl>
         <div id="tool-folders" hidden>
-          <div class="folder-row"><div><strong>From folder</strong><p id="tool-source">Choose a folder</p></div><button type="button" data-pick="source" aria-label="Choose source folder">Choose folder</button></div>
-          <div class="folder-row"><div><strong>Output folder</strong><p id="tool-output">Choose a folder</p></div><button type="button" data-pick="output" aria-label="Choose output folder">Choose folder</button></div>
+          <div class="folder-row"><div><strong>From folder</strong><p id="tool-source">Choose a folder</p></div><button type="button" data-pick="source" aria-label="Change source folder">Change</button></div>
+          <div class="folder-row"><div><strong>Save copies to</strong><p id="tool-output">Choose a folder</p></div><button type="button" data-pick="output" aria-label="Change output folder">Change</button></div>
         </div>
         <p id="tool-feedback" role="status"></p>
         <div class="actions">
           <button type="button" id="decline-tool">Decline</button>
-          <button type="button" id="review-tool">Run sample</button>
-          <button type="button" id="approve-tool" class="primary" hidden disabled>Approve &amp; run</button>
+          <button type="button" id="review-tool">Use sample files</button>
+          <button type="button" id="approve-tool" class="primary" hidden disabled>Approve &amp; copy</button>
         </div>
       </section>
     </div>
@@ -93,21 +93,16 @@
     <button type="button" id="folder-shortcut" class="text-button" hidden>Organize PDFs</button>
   </main>
   <main id="view-first-run" class="main-stage stage-scroll" hidden>
-    <div class="stage-content">
-      <h1>Try a sample job</h1>
-      <p>OpenKAIT is ready on this PC. Sample jobs work without an API key.</p>
+    <div class="first-run-content">
+      <h1>Start with a sample job</h1>
+      <p class="muted">Works offline, no API key. You'll use sample data.</p>
       <fieldset id="first-run-starters">
-        <legend>Choose a job</legend>
-        <label><input type="radio" name="starter" value="pdfs" checked>Organize PDFs</label>
-        <label><input type="radio" name="starter" value="sales">Admin Sales</label>
-        <label><input type="radio" name="starter" value="summary">Daily Summary</label>
+        <legend class="visually-hidden">Choose a job</legend>
+        <label><input type="radio" name="starter" value="pdfs" checked><span><strong>Organize PDFs</strong><small>Copy three sample PDFs into monthly folders.</small></span></label>
+        <label><input type="radio" name="starter" value="sales"><span><strong>Admin Sales</strong><small>Draft a reply to a sample inquiry.</small></span></label>
+        <label><input type="radio" name="starter" value="summary"><span><strong>Daily Summary</strong><small>Turn sample updates into a short to-do list.</small></span></label>
       </fieldset>
-      <dl id="starter-preview">
-        <div><dt>From</dt><dd id="starter-from"></dd></div>
-        <div><dt>Task</dt><dd id="starter-task"></dd></div>
-        <div><dt>Output</dt><dd id="starter-output"></dd></div>
-      </dl>
-      <div class="actions"><button id="skip-first-run" type="button">Skip to workspace</button><button id="try-starter" type="button" class="primary">Try with samples</button></div>
+      <div class="actions first-run-actions"><button id="try-starter" type="button" class="primary">Try Organize PDFs</button><button id="skip-first-run" type="button" class="text-button">Open a blank chat</button></div>
       <p id="welcome-feedback" role="status"></p>
     </div>
   </main>
@@ -180,10 +175,10 @@
       <label>Model<input id="model" placeholder="Enter your provider’s model ID" autocomplete="off" required></label>
       <label>API key<input id="key" type="password" autocomplete="off" placeholder="If required by your provider"></label>
       <details>
-        <summary>Provider settings</summary>
-        <label class="checkbox"><input id="enable-tools" type="checkbox" checked> Allow the model to request tools</label>
-        <p class="muted">Turn this off for models that only support chat.</p>
-        <label>Base URL<input id="base" type="url" value="https://api.openai.com/v1" required></label>
+        <summary>Advanced</summary>
+        <label class="checkbox"><input id="enable-tools" type="checkbox" checked> Let agents ask to run local tools</label>
+        <p class="muted">OpenKAIT will ask before copying files.</p>
+        <label>Provider URL<input id="base" type="url" value="https://api.openai.com/v1" required></label>
         <p class="muted">For Ollama on this computer, use <code>http://127.0.0.1:11434/v1</code>.</p>
       </details>
       <div class="actions"><button class="primary">Done</button></div>

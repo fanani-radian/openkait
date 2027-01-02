@@ -10,3 +10,7 @@ OpenKAIT is an English-first, MIT-licensed Rust desktop app for people who want 
 6. **Voice.** Explore voice input and readouts after the click-and-chat workflow is stable.
 
 Out of scope are a coding-agent hub, Electron, and developer-first setup that requires users to manage terminals or write configuration. The Windows shell uses WebView2 and the Rust runtime owns scheduling, approvals, and local state.
+
+## Design v2 follow-up for existing screens
+
+Apply the single sidebar to the Inbox, Jobs and Routines views. Flatten the Inbox results, work card and run history, and replace status pills with short labels. Bring the same neutral palette to these views when revising their layout. Move Agents and Settings to full pages in the next slice, including provider presets and a System theme option.

@@ -206,7 +206,7 @@ function renderInbox() {
     card.append(jobText("h3", "Organize PDFs"), jobText("p", "Requested in chat. Review the folders before running.", "muted"),
       statusAction("Review in chat", () => {
         showView("chat");
-        element("review-tool").focus();
+        element("tool-heading").focus();
       }, true));
     approvals.prepend(card);
   }
@@ -318,10 +318,7 @@ setInterval(() => refreshJobs(), 3000);
 
 function updateStarterPreview() {
   const id = document.querySelector('input[name="starter"]:checked').value;
-  const [, from, task, output] = templates[id];
-  element("starter-from").textContent = from;
-  element("starter-task").textContent = task;
-  element("starter-output").textContent = output;
+  element("try-starter").textContent = "Try " + templates[id][0];
 }
 element("first-run-starters").addEventListener("change", updateStarterPreview);
 updateStarterPreview();
