@@ -41,6 +41,8 @@ struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     active_thread: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     model_connection: Option<ModelConnection>,
 }
 
