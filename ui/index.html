@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OpenKAIT</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/example.css">
   <script src="/app.js" defer></script>
   <script src="/jobs.js" defer></script>
+  <script src="/example.js" defer></script>
 </head>
 <body>
   <header class="app-bar">
@@ -32,6 +34,7 @@
         <button type="button" data-view="inbox">Inbox<span id="jobs-notice" hidden></span></button>
         <button type="button" data-view="chat">Chat</button>
         <button type="button" id="show-jobs" data-view="jobs">Jobs</button>
+        <button type="button" data-view="example" data-new-example>Show an example</button>
         <button type="button" id="show-routines" data-view="routines">Routines</button>
         <button type="button" id="show-agents" disabled>Agents</button>
       </nav>
@@ -148,6 +151,7 @@
     </header>
     <div class="stage-content">
     <p class="muted">Try a job with sample data before turning on a routine.</p>
+    <div class="example-callout"><div><h3>Show an example</h3><p class="muted">Give OpenKAIT a file and describe the result you want.</p></div><button type="button" data-view="example" data-new-example>Start with a file</button></div>
     <div id="job-gallery" aria-label="Job templates"></div>
     <section id="job-card" aria-label="Selected job" hidden>
       <h3 id="job-title"></h3>
@@ -156,11 +160,13 @@
         <div><dt>Task</dt><dd id="job-task"></dd></div>
         <div><dt>Output</dt><dd id="job-output"></dd></div>
         <div><dt>When</dt><dd>
-          <div id="job-cadence" role="group" aria-label="When"><button type="button" data-cadence="manual">Manual</button><button type="button" data-cadence="daily">Daily</button><button type="button" data-cadence="weekly">Weekly</button></div>
+          <div id="job-cadence" role="group" aria-label="When"><button type="button" data-cadence="manual">Manual</button><button type="button" data-cadence="weekdays">Every weekday at 08:00</button><button type="button" data-cadence="daily">Daily</button><button type="button" data-cadence="weekly">Weekly</button></div>
           <small id="job-next"></small>
         </dd></div>
       </dl>
       <div class="actions">
+        <button id="job-delete" type="button" class="text-button" hidden>Delete</button>
+        <button id="job-edit" type="button" hidden>Edit card</button>
         <button id="job-toggle" type="button">Turn on</button>
         <button id="job-try" type="button" class="primary">Try once</button>
       </div>
@@ -170,6 +176,40 @@
       <h3 id="job-history-title">Run history</h3>
       <div id="job-runs"></div>
     </section>
+    </div>
+  </main>
+  <main id="view-example" class="main-stage stage-scroll" hidden>
+    <header class="stage-header"><h1 id="example-title">Show an example</h1><button type="button" data-jobs-page="all">All jobs</button></header>
+    <div class="stage-content">
+      <p class="muted">OpenKAIT can add up a table or list the to-dos in your notes. It works on a copy on this computer, with no model or API key.</p>
+      <input id="example-file" type="file" accept=".csv,.tsv,.txt,.md" aria-label="Example file" hidden>
+      <form id="example-form" class="example-form">
+        <div id="example-drop" class="example-drop">
+          <div><strong id="example-file-name">Drop a file here, or choose one</strong><p class="muted">CSV table or plain text, up to 200 KB</p></div>
+          <button type="button" data-example-pick>Choose file</button>
+        </div>
+        <div class="example-starters"><span class="muted">No file handy?</span><button type="button" data-example-starter="orders">Use sample orders</button><button type="button" data-example-starter="notes">Use sample notes</button></div>
+        <pre id="example-preview" tabindex="0" aria-label="Start of the example file" hidden></pre>
+        <label>What should the result look like?<textarea id="example-wanted" rows="2" maxlength="500" required placeholder="Total Amount by Region, every weekday morning"></textarea></label>
+        <div class="actions"><button id="example-draft" class="primary" disabled>Make a work card</button></div>
+      </form>
+      <form id="example-card" class="example-card" aria-labelledby="example-card-title" hidden>
+        <h2 id="example-card-title" tabindex="-1">Check your work card</h2>
+        <label>Job name<input id="example-name" required maxlength="80"></label>
+        <div class="example-fields">
+          <div><strong>From</strong><div class="example-from"><span id="example-from"></span><button type="button" data-example-pick>Change file</button></div></div>
+          <label>Task<textarea id="example-task" rows="2" required maxlength="500"></textarea></label>
+          <label>Output<select id="example-format"><option value="list">Short list</option><option value="table">Rows to paste into a spreadsheet</option></select></label>
+          <label>When<select id="example-when"><option value="manual">Manual</option><option value="weekdays">Every weekday at 08:00</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>
+        </div>
+        <p id="example-next" class="muted"></p>
+        <div class="actions"><button id="example-open" type="button" hidden>Open in Jobs</button><button id="example-on" type="button" disabled>Turn on</button><button id="example-try" class="primary">Try with sample</button></div>
+      </form>
+      <p id="example-feedback" class="job-feedback" role="status"></p>
+      <section id="example-receipt" class="example-receipt" aria-labelledby="example-receipt-title" hidden>
+        <header><h2 id="example-receipt-title">Sample result</h2><span class="thread-state">Done</span></header>
+        <pre id="example-result"></pre>
+      </section>
     </div>
   </main>
   <nav id="mobile-nav" aria-label="Workspace shortcuts" data-workspace-nav>

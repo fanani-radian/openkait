@@ -24,6 +24,14 @@ Profiles, model connection settings, and completed chats are saved in `%LOCALAPP
 
 Open **Jobs** to try Organize PDFs, Admin Sales, or Daily Summary with sample data. **Try once** runs the sample immediately and saves its result in run history. Choose **Daily** or **Weekly** and **Turn on** to queue an approval every 24 hours or 7 days while OpenKAIT is running. A scheduled job executes only when you select **Approve & run**. An overdue schedule creates one approval when the app next runs.
 
+Choose **Every weekday at 08:00** to get the approval request at 08:00 on this computer’s clock.
+
+### Show an example
+
+Open **Show an example**, choose or drop a CSV or plain text file (up to 200 KB), and describe the result, such as “Total Amount by Region, every weekday morning”. OpenKAIT fills in a work card that you can edit. **Try with sample** runs it on a copy and shows a receipt. You can turn on the routine once the sample works. Sample orders and sample notes are included.
+
+This runs on your computer without a model or API key. It can add up or count rows in a table, grouped by one column, and list open to-dos in English notes. It declines requests it does not understand. Each run uses the copy you last provided. To work on newer data, choose **Use a newer file** on the approval card, then **Approve & run**. Copies are stored in the workspace database until you delete the job.
+
 See the [roadmap](docs/roadmap.md) for future connector and template work.
 
 ## Development

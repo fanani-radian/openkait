@@ -3,6 +3,7 @@
 mod agent;
 #[cfg(windows)]
 mod desktop;
+mod examples;
 mod folders;
 mod jobs;
 mod server;

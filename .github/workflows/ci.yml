@@ -19,6 +19,12 @@ jobs:
       - run: cargo test --locked
       - run: node --check ui/app.js
       - run: node --check ui/jobs.js
+      - run: node --check ui/example.js
+      - name: Try the example flow in a browser
+        run: |
+          cargo build --locked
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright-core@1.55.0
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/browser_example.cjs
   windows:
     runs-on: windows-latest
     steps:

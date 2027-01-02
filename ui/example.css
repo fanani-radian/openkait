@@ -1,0 +1,23 @@
+.example-form, .example-card { display: grid; gap: 14px; margin-top: 14px; }
+.example-form label, .example-card label { margin: 0; font-weight: 650; }
+.example-form label small, .example-card label small { font-weight: 400; }
+.example-form textarea, .example-card :is(input, select, textarea) { font-weight: 400; }
+.example-drop { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 14px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface); }
+.example-drop.is-over { border-color: var(--accent); background: var(--accent-soft); }
+.example-drop p { overflow-wrap: anywhere; }
+#example-preview { margin: 0; max-height: 132px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font: 12px/1.55 "Cascadia Mono", Consolas, ui-monospace, monospace; }
+.example-starters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.example-starters button { font-size: 12px; padding: 5px 9px; }
+.example-card { padding: 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.example-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.example-fields > div { min-width: 0; display: grid; gap: 5px; align-content: start; }
+.example-from { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.example-from span { min-width: 0; }
+.example-from button { flex-shrink: 0; font-size: 12px; padding: 5px 9px; }
+.example-receipt { padding: 14px; margin-top: 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.example-receipt header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.example-receipt pre { margin: 10px 0; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; tab-size: 18; }
+.example-callout { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 13px; margin-top: 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.stage-content:has(#job-card:not([hidden])) > .example-callout { display: none; }
+#example-feedback { min-height: 22px; }
+@media (max-width: 540px) { .example-fields { grid-template-columns: minmax(0, 1fr); } }
