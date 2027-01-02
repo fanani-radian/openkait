@@ -1,5 +1,5 @@
 use crate::folders::{self, Folders};
-use crate::{agent, jobs};
+use crate::{agent, examples, jobs};
 use axum::{
     Json, Router,
     body::Body,
@@ -174,6 +174,16 @@ pub async fn start(
         .route("/api/jobs/{id}", axum::routing::put(jobs::configure))
         .route("/api/jobs/{id}/try", post(jobs::try_once))
         .route("/api/job-runs/{id}/approve", post(jobs::approve))
+        .route("/api/clock", axum::routing::put(jobs::clock))
+        .route("/api/examples/draft", post(examples::draft))
+        .route(
+            "/api/examples/{id}",
+            axum::routing::put(examples::save).delete(examples::remove),
+        )
+        .route(
+            "/api/examples/{id}/file",
+            axum::routing::put(examples::replace_file),
+        )
         .route("/api/agent", post(agent::start))
         .route("/api/agent/{id}", post(agent::decide))
         .route("/api/folders", get(folder_paths).post(organize_folders))
@@ -190,6 +200,24 @@ pub async fn start(
                 (
                     [(header::CONTENT_TYPE, "text/css")],
                     include_str!("../ui/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/example.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../ui/example.css"),
+                )
+            }),
+        )
+        .route(
+            "/example.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/example.js"),
                 )
             }),
         )

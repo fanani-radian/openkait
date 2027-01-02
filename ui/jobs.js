@@ -5,6 +5,8 @@ const templates = {
   sales: ["Admin Sales", "Sample customer inquiry", "Summarize the inquiry and draft a reply", "Draft in run history"],
   summary: ["Daily Summary", "Sample team updates", "Summarize open items and next steps", "Summary in run history"],
 };
+const formatLabels = { list: "Short list in run history", table: "Spreadsheet rows in run history" };
+const cadenceLabels = { weekdays: "Weekdays 08:00", daily: "Daily", weekly: "Weekly" };
 const runStates = {
   needs_approval: "Needs approval",
   running: "Running",
@@ -33,7 +35,7 @@ function jobDate(seconds) {
 function setJobBusy(value) {
   jobBusy = value;
   const job = jobBoard?.jobs.find(({id}) => id === selectedJob);
-  element("job-toggle").disabled = value || !job || job.cadence === "manual";
+  element("job-toggle").disabled = value || !job || job.cadence === "manual" || job.card?.tried === false;
   element("job-try").disabled = value || !job;
   for (const button of document.querySelectorAll("#job-gallery button, #job-runs button, #job-cadence button, #inbox-approvals button, #routine-list button, #inbox-results button")) button.disabled = value;
 }
@@ -47,6 +49,7 @@ async function refreshJobs(force = false) {
     if (force || version !== boardVersion) {
       boardVersion = version;
       jobBoard = JSON.parse(version);
+      registerCards();
       renderJobs();
       renderJobActivity();
       renderInbox();
@@ -59,6 +62,18 @@ async function refreshJobs(force = false) {
   } finally {
     activeJobRequest = false;
   }
+}
+
+// Cards made from an example join the built-in templates, so every list can show them.
+function registerCards() {
+  for (const id of Object.keys(templates)) {
+    if (!jobBoard.jobs.some((job) => job.id === id)) delete templates[id];
+  }
+  for (const { id, card } of jobBoard.jobs) {
+    if (card) templates[id] = [card.name, "Copy of " + card.file_name, card.task, formatLabels[card.format]];
+  }
+  if (!templates[selectedJob]) selectedJob = "";
+  if (!templates[lastJob]) lastJob = "";
 }
 
 function renderJobs() {
@@ -88,7 +103,8 @@ function renderJobs() {
     button.setAttribute("aria-pressed", String(button.dataset.cadence === job.cadence));
   }
   element("job-toggle").textContent = job.enabled ? "Turn off" : "Turn on";
-  element("job-next").textContent = job.next_due ? "Next check " + jobDate(job.next_due) : job.cadence === "manual" ? "Choose Daily or Weekly to turn on a routine" : "Routine is off";
+  element("job-next").textContent = job.next_due ? "Next check " + jobDate(job.next_due) : job.card?.tried === false ? "Try once before turning on this routine" : job.cadence === "manual" ? "Choose a schedule to turn on a routine" : "Routine is off";
+  element("job-edit").hidden = element("job-delete").hidden = !job.card;
   element("job-card").hidden = false;
   const history = element("job-runs");
   history.replaceChildren();
@@ -132,6 +148,7 @@ function renderRun(run, label = false) {
   if (run.status === "needs_approval") {
     row.append(jobText("p", templates[run.job_id][1] + " → " + templates[run.job_id][3] + ". No external apps.", "muted"));
     row.append(statusAction("Approve & run", () => approveJob(run), true));
+    if (jobBoard.jobs.find(({ id }) => id === run.job_id)?.card) row.append(newerFileAction(run.job_id));
   }
   if (run.status === "failed") row.append(statusAction("Try again", () => tryJob(run.job_id)));
   return row;
@@ -158,7 +175,7 @@ function renderGallery() {
       tryJob(id);
     }, true));
     card.append(jobText("h3", name), jobText("p", task, "muted"),
-      jobText("small", job.enabled && job.cadence !== "manual" ? job.cadence + " · On" : "Manual", "muted"), actions);
+      jobText("small", job.enabled && job.cadence !== "manual" ? cadenceLabels[job.cadence] + " · On" : "Manual", "muted"), actions);
     gallery.append(card);
   }
 }
@@ -253,6 +270,10 @@ function renderRoutines() {
     tile.append(jobText("strong", offset ? new Intl.DateTimeFormat(undefined, {weekday:"short", day:"numeric"}).format(day) : "Today"));
     for (const job of jobs) {
       if (!job.enabled || !job.next_due) continue;
+      if (job.cadence === "weekdays") {
+        if (job.next_due * 1000 < end && day.getDay() % 6) tile.append(jobText("small", templates[job.id][0]));
+        continue;
+      }
       const interval = job.cadence === "daily" ? 86400000 : 604800000;
       const next = job.next_due * 1000;
       const occurrence = next + Math.max(0, Math.ceil((day - next) / interval)) * interval;
@@ -323,6 +344,9 @@ for (const button of document.querySelectorAll("[data-job-open]")) {
   button.addEventListener("click", () => openJobs(button.dataset.jobOpen));
 }
 element("job-try").addEventListener("click", () => tryJob(selectedJob));
+for (const [id, action] of [["job-edit", (job) => editExample(job)], ["job-delete", (job) => deleteExample(job)]]) {
+  element(id).addEventListener("click", () => action(jobBoard.jobs.find((job) => job.id === selectedJob)));
+}
 element("job-toggle").addEventListener("click", () => {
   const job = jobBoard.jobs.find(({id}) => id === selectedJob);
   configureJob(job.id, job.cadence, !job.enabled);

@@ -1,5 +1,5 @@
 use crate::{
-    folders,
+    examples, folders,
     server::{ApiError, App},
 };
 use axum::{
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 type Database = Arc<Mutex<Connection>>;
 const DAY: i64 = 86_400;
+const MORNING: i64 = 8 * 3_600;
 
 const MIGRATION: &str = "
     CREATE TABLE IF NOT EXISTS jobs (
@@ -31,12 +32,17 @@ const MIGRATION: &str = "
     );
     CREATE UNIQUE INDEX IF NOT EXISTS active_run_per_job ON job_runs(job_id)
     WHERE status IN ('needs_approval', 'running');
+    CREATE TABLE IF NOT EXISTS job_clock (
+        id INTEGER PRIMARY KEY CHECK (id = 1), utc_offset INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO job_clock VALUES (1, 0);
     INSERT OR IGNORE INTO jobs (id) VALUES ('pdfs'), ('sales'), ('summary');
 ";
 
 pub(crate) fn migrate(db: &mut Connection) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
     tx.execute_batch(MIGRATION)?;
+    tx.execute_batch(examples::MIGRATION)?;
     tx.commit()
 }
 
@@ -52,6 +58,16 @@ struct Job {
     cadence: String,
     enabled: bool,
     next_due: Option<i64>,
+    card: Option<CardInfo>,
+}
+
+#[derive(Serialize)]
+struct CardInfo {
+    name: String,
+    task: String,
+    format: String,
+    file_name: String,
+    tried: bool,
 }
 
 #[derive(Serialize)]
@@ -64,22 +80,82 @@ struct Run {
     result: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Cadence {
+pub(crate) enum Cadence {
     Manual,
+    Weekdays,
     Daily,
     Weekly,
 }
 
 impl Cadence {
-    fn schedule(&self) -> (&'static str, Option<i64>) {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
-            Self::Manual => ("manual", None),
-            Self::Daily => ("daily", Some(DAY)),
-            Self::Weekly => ("weekly", Some(7 * DAY)),
+            Self::Manual => "manual",
+            Self::Weekdays => "weekdays",
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
         }
     }
+
+    fn next_due(&self, now: i64, utc_offset: i64) -> Option<i64> {
+        match self {
+            Self::Manual => None,
+            Self::Weekdays => Some(next_weekday_morning(now, utc_offset)),
+            Self::Daily => Some(now + DAY),
+            Self::Weekly => Some(now + 7 * DAY),
+        }
+    }
+}
+
+/// The next Monday to Friday at 08:00 local time, strictly after `now`.
+fn next_weekday_morning(now: i64, utc_offset: i64) -> i64 {
+    let local = now + utc_offset * 60;
+    let mut day = local.div_euclid(DAY);
+    if local >= day * DAY + MORNING {
+        day += 1;
+    }
+    // Day 0 was a Thursday, so this counts Monday as 0 and the weekend as 5 and 6.
+    while (day + 3).rem_euclid(7) > 4 {
+        day += 1;
+    }
+    day * DAY + MORNING - utc_offset * 60
+}
+
+fn utc_offset(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("SELECT utc_offset FROM job_clock", [], |row| row.get(0))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Clock {
+    utc_offset: i64,
+}
+
+/// Records the local time zone. Moves weekday jobs along when it changes, so 08:00 stays 08:00.
+fn set_clock(db: &mut Connection, offset: i64) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    tx.execute(
+        "UPDATE jobs SET next_due = next_due + 60 * ((SELECT utc_offset FROM job_clock) - ?1)
+         WHERE cadence = 'weekdays' AND next_due IS NOT NULL",
+        [offset],
+    )?;
+    tx.execute("UPDATE job_clock SET utc_offset = ?1", [offset])?;
+    tx.commit()
+}
+
+pub(crate) async fn clock(
+    State(app): State<App>,
+    Json(clock): Json<Clock>,
+) -> Result<StatusCode, ApiError> {
+    if clock.utc_offset.abs() > 14 * 60 {
+        return Err((StatusCode::BAD_REQUEST, "Unknown time zone."));
+    }
+    database(app.db, move |db| {
+        set_clock(db, clock.utc_offset).map_err(error)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -100,7 +176,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-fn error(detail: impl std::fmt::Display) -> ApiError {
+pub(crate) fn error(detail: impl std::fmt::Display) -> ApiError {
     eprintln!("Jobs: {detail}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -108,7 +184,7 @@ fn error(detail: impl std::fmt::Display) -> ApiError {
     )
 }
 
-async fn database<T: Send + 'static>(
+pub(crate) async fn database<T: Send + 'static>(
     db: Database,
     operation: impl FnOnce(&mut Connection) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -122,6 +198,7 @@ async fn database<T: Send + 'static>(
 
 fn queue_due(db: &mut Connection, now: i64) -> rusqlite::Result<()> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let weekday = next_weekday_morning(now, utc_offset(&tx)?);
     tx.execute(
         "UPDATE job_runs SET status = 'failed', result = 'This run was interrupted. Use Try once to start again.'
          WHERE status = 'running' AND started_at <= ?1 - 600", [now],
@@ -135,9 +212,10 @@ fn queue_due(db: &mut Connection, now: i64) -> rusqlite::Result<()> {
         [now],
     )?;
     tx.execute(
-        "UPDATE jobs SET next_due = ?1 + CASE cadence WHEN 'daily' THEN ?2 ELSE ?3 END
+        "UPDATE jobs SET next_due = ?1 + CASE cadence WHEN 'daily' THEN ?2
+             WHEN 'weekdays' THEN ?4 - ?1 ELSE ?3 END
          WHERE enabled = 1 AND next_due <= ?1",
-        params![now, DAY, 7 * DAY],
+        params![now, DAY, 7 * DAY, weekday],
     )?;
     tx.commit()
 }
@@ -157,7 +235,10 @@ pub(crate) fn start_scheduler(db: &Database) {
 pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiError> {
     database(app.db, |db| {
         let mut settings = db
-            .prepare("SELECT id, cadence, enabled, next_due FROM jobs")
+            .prepare(
+                "SELECT id, cadence, enabled, next_due, name, task, format, file_name, tried
+                 FROM jobs LEFT JOIN job_cards ON job_id = id ORDER BY jobs.rowid",
+            )
             .map_err(error)?;
         let jobs = settings
             .query_map([], |row| {
@@ -166,6 +247,16 @@ pub(crate) async fn board(State(app): State<App>) -> Result<Json<Board>, ApiErro
                     cadence: row.get(1)?,
                     enabled: row.get(2)?,
                     next_due: row.get(3)?,
+                    card: match row.get::<_, Option<String>>(4)? {
+                        None => None,
+                        Some(name) => Some(CardInfo {
+                            name,
+                            task: row.get(5)?,
+                            format: row.get(6)?,
+                            file_name: row.get(7)?,
+                            tried: row.get(8)?,
+                        }),
+                    },
                 })
             })
             .map_err(error)?
@@ -203,8 +294,12 @@ pub(crate) async fn configure(
     Json(settings): Json<Settings>,
 ) -> Result<StatusCode, ApiError> {
     database(app.db, move |db| {
-        let (cadence, interval) = settings.cadence.schedule();
-        let next_due = interval.filter(|_| settings.enabled).map(|interval| now() + interval);
+        if settings.enabled && examples::needs_try(db, &id).map_err(error)? {
+            return Err((StatusCode::CONFLICT, "Try this job with the sample before turning it on."));
+        }
+        let cadence = settings.cadence.name();
+        let next_due = settings.cadence.next_due(now(), utc_offset(db).map_err(error)?)
+            .filter(|_| settings.enabled);
         let changed = db.execute(
             "UPDATE jobs SET next_due = CASE WHEN cadence = ?1 AND enabled = ?2 THEN next_due ELSE ?3 END,
                               cadence = ?1, enabled = ?2 WHERE id = ?4",
@@ -269,11 +364,16 @@ async fn execute_run(
     claim: impl FnOnce(&Connection, &str) -> Result<String, ApiError> + Send + 'static,
 ) -> Result<StatusCode, ApiError> {
     tokio::task::spawn_blocking(move || {
-        let job = {
+        let (job, card) = {
             let connection = db.lock().map_err(error)?;
-            claim(&connection, &id)?
+            let job = claim(&connection, &id)?;
+            let card = examples::load(&connection, &job).map_err(error)?;
+            (job, card)
         };
-        let outcome = run_sample(&demo, &job);
+        let outcome = match &card {
+            Some(card) => card.run().map_err(std::io::Error::other),
+            None => run_sample(&demo, &job),
+        };
         let (status, report) = match outcome {
             Ok(report) => ("done", report),
             Err(err) => {
@@ -285,8 +385,11 @@ async fn execute_run(
                 )
             }
         };
-        db.lock()
-            .map_err(error)?
+        let connection = db.lock().map_err(error)?;
+        if card.is_some() && status == "done" {
+            examples::mark_tried(&connection, &job).map_err(error)?;
+        }
+        connection
             .execute(
                 "UPDATE job_runs SET status = ?1, result = ?2 WHERE id = ?3 AND status = 'running'",
                 params![status, report, id],
@@ -389,6 +492,37 @@ mod tests {
             )?,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn weekday_mornings_follow_local_time() -> rusqlite::Result<()> {
+        // 2027-01-01 was a Friday. Times below are local, eight hours ahead of UTC.
+        const FRIDAY: i64 = 1_798_761_600 - 8 * 3_600;
+        let at = |day: i64, hour: i64| FRIDAY + day * DAY + hour * 3_600;
+        assert_eq!(next_weekday_morning(at(0, 7), 480), at(0, 8));
+        assert_eq!(next_weekday_morning(at(0, 8), 480), at(3, 8));
+        assert_eq!(next_weekday_morning(at(2, 23), 480), at(3, 8));
+        assert_eq!(next_weekday_morning(at(3, 9), 480), at(4, 8));
+
+        let mut db = Connection::open_in_memory()?;
+        migrate(&mut db)?;
+        set_clock(&mut db, 480)?;
+        db.execute(
+            "UPDATE jobs SET cadence='weekdays', enabled=1, next_due=?1 WHERE id='sales'",
+            [at(0, 8)],
+        )?;
+        queue_due(&mut db, at(0, 8) + 5)?;
+        let due = |db: &Connection| {
+            db.query_row(
+                "SELECT next_due, (SELECT count(*) FROM job_runs) FROM jobs WHERE id='sales'",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+        };
+        assert_eq!(due(&db)?, (at(3, 8), 1));
+        set_clock(&mut db, 540)?;
+        assert_eq!(due(&db)?.0, at(3, 7));
         Ok(())
     }
 

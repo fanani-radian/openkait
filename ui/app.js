@@ -60,7 +60,7 @@ let activeView = "inbox";
 function showView(view) {
   activeView = view;
   document.body.dataset.view = view;
-  for (const name of ["inbox", "chat", "jobs", "routines", "first-run"]) {
+  for (const name of ["inbox", "chat", "jobs", "routines", "example", "first-run"]) {
     element("view-" + name).hidden = name !== view;
   }
   for (const button of document.querySelectorAll("[data-workspace-nav] [data-view]")) {

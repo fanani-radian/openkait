@@ -18,6 +18,6 @@ Apply the single sidebar to the Inbox, Jobs and Routines views. Flatten the Inbo
 ## Next features for everyday work
 
 - Extend the Morning Brief with an exact before-and-after preview. Add undo for copies the app can verify it created. Let people explicitly save a correction as an agent rule.
-- Turn a sample file or pasted example into a proposed work card. Add plain-English schedule choices and keep the result preview and approval steps.
+- Extend **Show an example** beyond table totals and to-do lists: let a connected model draft and run other tasks, read Excel and PDF files, and watch a folder for the newest file.
 - Bundle role packs that can be tried with sample data. Share them in one validated file that excludes credentials and private work.
 - Add usage estimates and spending limits once providers report comparable usage. Add messaging and voice after the connector vault supports scoped permissions.
