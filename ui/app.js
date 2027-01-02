@@ -56,7 +56,6 @@ function closeSidebar() {
 }
 
 let activeView = "inbox";
-let railFilter = "all";
 
 function showView(view) {
   activeView = view;
@@ -64,8 +63,9 @@ function showView(view) {
   for (const name of ["inbox", "chat", "jobs", "routines", "first-run"]) {
     element("view-" + name).hidden = name !== view;
   }
-  for (const button of element("section-nav").querySelectorAll("[data-view]")) {
-    button.setAttribute("aria-current", String(button.dataset.view === view));
+  for (const button of document.querySelectorAll("[data-workspace-nav] [data-view]")) {
+    if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   }
   closeSidebar();
 }
@@ -73,23 +73,16 @@ function showView(view) {
 for (const button of document.querySelectorAll("[data-view]")) {
   button.addEventListener("click", () => showView(button.dataset.view));
 }
-for (const filter of document.querySelectorAll("[data-filter]")) {
-  filter.addEventListener("click", () => {
-    railFilter = filter.dataset.filter;
-    for (const button of document.querySelectorAll("[data-filter]")) {
-      button.setAttribute("aria-pressed", String(button === filter));
-    }
-    renderThreads();
-  });
-}
 function applyTheme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  const toggle = element("theme-toggle");
-  toggle.setAttribute("aria-pressed", String(dark));
-  toggle.textContent = dark ? "Light theme" : "Dark theme";
+  for (const id of ["theme-toggle", "mobile-theme"]) {
+    const toggle = element(id);
+    toggle.setAttribute("aria-pressed", String(dark));
+    toggle.textContent = dark ? "Light theme" : "Dark theme";
+  }
 }
 applyTheme(localStorage.getItem("openkait-theme") === "dark");
-element("theme-toggle").addEventListener("click", async () => {
+async function toggleTheme() {
   if (!workspace || busy) return;
   const previous = workspace.theme;
   const dark = document.documentElement.dataset.theme !== "dark";
@@ -106,7 +99,8 @@ element("theme-toggle").addEventListener("click", async () => {
   } finally {
     setBusy(false);
   }
-});
+}
+for (const id of ["theme-toggle", "mobile-theme"]) element(id).addEventListener("click", toggleTheme);
 showView("inbox");
 
 function renderThreads() {
@@ -121,6 +115,7 @@ function renderThreads() {
   for (const thread of items) {
     const profile = workspace.profiles.find((item) => item.id === thread.profile_id);
     const current = thread === activeThread;
+    if (!thread.messages.length && !(current && runStatus)) continue;
     const title = (current && runTitle) || titleFor(thread);
     if (query && ![title, profile.name].some((value) => value.toLowerCase().includes(query)) && !(current && runStatus)) continue;
     const button = document.createElement("button");
@@ -153,11 +148,59 @@ function renderThreads() {
         changeWorkspace(selectThread(workspace, thread));
       }
     });
-    if (railFilter !== "jobs" && current && runStatus === "Needs approval") attention.append(button);
-    else if (railFilter === "all" || railFilter === "chats") list.append(button);
+    if (current && runStatus === "Needs approval") attention.append(button);
+    else list.append(button);
   }
+  renderAgentActivity(query);
   document.dispatchEvent(new Event("openkait-activity"));
 
+}
+
+function renderAgentActivity(query) {
+  const list = element("agent-activity");
+  list.replaceChildren();
+  element("agent-count").textContent = workspace.profiles.length;
+  for (const profile of workspace.profiles) {
+    const role = profile.instruction.trim().split(/[.!?\n]/)[0].trim();
+    if (query && ![profile.name, role].some((value) => value.toLowerCase().includes(query))) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "thread-row agent-row";
+    button.disabled = busy && profile.id !== workspace.active;
+    if (profile.id === workspace.active) button.setAttribute("aria-current", "true");
+    const name = document.createElement("span");
+    name.className = "thread-title";
+    name.textContent = profile.name;
+    const meta = document.createElement("span");
+    meta.className = "thread-meta";
+    const detail = document.createElement("span");
+    detail.textContent = role;
+    meta.append(detail);
+    const agentStatus = (profile.id === workspace.active && runStatus) || "Idle";
+    const state = document.createElement("span");
+    state.className = "thread-state";
+    state.dataset.state = agentStatus;
+    state.textContent = agentStatus;
+    meta.append(state);
+    const initials = document.createElement("span");
+    initials.className = "agent-initials";
+    initials.setAttribute("aria-hidden", "true");
+    const words = profile.name.trim().split(/\s+/);
+    const letters = words.length > 1
+      ? words.slice(0, 2).map((word) => Array.from(word)[0])
+      : Array.from(words[0]).slice(0, 2);
+    initials.textContent = letters.join("").toLocaleUpperCase();
+    const copy = document.createElement("span");
+    copy.className = "agent-copy";
+    copy.append(name, meta);
+    button.append(initials, copy);
+    button.addEventListener("click", () => {
+      showView("chat");
+      if (profile.id !== workspace.active) changeWorkspace(withThreadFor(workspace, profile.id));
+    });
+    list.append(button);
+  }
+  element("rail-agents").hidden = !list.childElementCount;
 }
 
 async function changeWorkspace(next) {
@@ -179,7 +222,20 @@ async function changeWorkspace(next) {
   }
 }
 
-element("chat-search").addEventListener("input", renderThreads);
+element("chat-search").addEventListener("input", () => {
+  if (element("chat-search").value.trim()) {
+    for (const id of ["rail-agents", "rail-recent"]) element(id).open = true;
+  }
+  renderThreads();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey)
+      || activeView === "first-run" || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  element("activity").classList.add("is-open");
+  element("show-activity").setAttribute("aria-expanded", "true");
+  element("chat-search").focus();
+});
 element("show-activity").addEventListener("click", () => {
   const opened = element("activity").classList.toggle("is-open");
   element("show-activity").setAttribute("aria-expanded", String(opened));
@@ -224,7 +280,7 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle", "skip-first-run", "try-starter"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle", "skip-first-run", "try-starter", "mobile-settings", "mobile-theme", "add-agent"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
@@ -333,6 +389,10 @@ for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => element(button.dataset.close).close());
 }
 element("show-agents").addEventListener("click", () => element("agents").showModal());
+element("add-agent").addEventListener("click", () => {
+  closeSidebar();
+  openEditor();
+});
 element("chat-agents").addEventListener("click", () => element("agents").showModal());
 for (const id of ["new", "edit"]) {
   element(id).addEventListener("click", () => {
@@ -347,6 +407,7 @@ function showModel() {
 }
 
 element("show-model").addEventListener("click", showModel);
+element("mobile-settings").addEventListener("click", showModel);
 element("show-chat").addEventListener("click", () => {
   if (element("model").value.trim()) element("message").focus();
   else showModel();
