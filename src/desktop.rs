@@ -30,6 +30,7 @@ enum Command {
     Start,
     PickFolder { slot: Slot },
     WorkspaceReady,
+    OpenReceiptFolder { id: uuid::Uuid },
 }
 
 enum DesktopEvent {
@@ -59,7 +60,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
     let navigation = Arc::clone(&workspace_url);
     let webview = WebViewBuilder::new()
         .with_html(startup)
-        .with_background_color((15, 24, 22, 255))
+        .with_background_color((250, 249, 247, 255))
         .with_navigation_handler(move |target| {
             if target == "about:blank" {
                 return true;
@@ -151,7 +152,7 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                         }
                     });
                 }
-                Command::WorkspaceReady | Command::PickFolder { .. } if opened => {
+                Command::WorkspaceReady | Command::PickFolder { .. } | Command::OpenReceiptFolder { .. } if opened => {
                     let authenticated = workspace_url
                         .lock()
                         .expect("workspace URL")
@@ -161,26 +162,36 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
                     if !authenticated {
                         return;
                     }
-                    let Command::PickFolder { slot } = command else {
-                        if smoke_test {
-                            *control = ControlFlow::Exit;
+                    match command {
+                        Command::WorkspaceReady => {
+                            if smoke_test {
+                                *control = ControlFlow::Exit;
+                            }
                         }
-                        return;
-                    };
-                    let title = match slot {
-                        Slot::Source => "Choose the folder with your PDFs",
-                        Slot::Output => "Choose where to save organized copies",
-                    };
-                    if let Some(folder) = rfd::FileDialog::new()
-                        .set_title(title)
-                        .set_parent(&window)
-                        .pick_folder()
-                    {
-                        folders.select(slot, folder);
+                        Command::OpenReceiptFolder { id } => {
+                            let opened = open_receipt_folder(id);
+                            let _ = webview.evaluate_script(&format!(
+                                "window.dispatchEvent(new CustomEvent('openkait-receipt-folder', {{detail: {opened}}}))"
+                            ));
+                        }
+                        Command::PickFolder { slot } => {
+                            let title = match slot {
+                                Slot::Source => "Choose the folder with your PDFs",
+                                Slot::Output => "Choose where to save organized copies",
+                            };
+                            if let Some(folder) = rfd::FileDialog::new()
+                                .set_title(title)
+                                .set_parent(&window)
+                                .pick_folder()
+                            {
+                                folders.select(slot, folder);
+                            }
+                            let _ = webview.evaluate_script(
+                                "window.dispatchEvent(new Event('openkait-folder-picked'))",
+                            );
+                        }
+                        Command::Start => {}
                     }
-                    let _ = webview.evaluate_script(
-                        "window.dispatchEvent(new Event('openkait-folder-picked'))",
-                    );
                 }
                 _ => {}
             },
@@ -226,4 +237,20 @@ pub fn run(runtime: Runtime) -> Result<(), Box<dyn Error>> {
             _ => {}
         }
     });
+}
+
+fn open_receipt_folder(id: uuid::Uuid) -> bool {
+    data_path()
+        .ok()
+        .and_then(|path| {
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+        })
+        .and_then(|db| server::receipt_output(&db, id))
+        .is_some_and(|path| {
+            std::process::Command::new("explorer.exe")
+                .arg(path)
+                .spawn()
+                .is_ok()
+        })
 }

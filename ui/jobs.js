@@ -135,7 +135,7 @@ function approveJob(run) {
   updateJobs("/api/job-runs/" + encodeURIComponent(run.id) + "/approve", "POST");
 }
 function tryJob(id) {
-  updateJobs("/api/jobs/" + id + "/try", "POST", { id: crypto.randomUUID() });
+  return updateJobs("/api/jobs/" + id + "/try", "POST", { id: crypto.randomUUID() });
 }
 
 function renderGallery() {
@@ -206,7 +206,7 @@ function renderInbox() {
     card.append(jobText("h3", "Organize PDFs"), jobText("p", "Requested in chat. Review the folders before running.", "muted"),
       statusAction("Review in chat", () => {
         showView("chat");
-        element("review-tool").focus();
+        element("tool-heading").focus();
       }, true));
     approvals.prepend(card);
   }
@@ -314,3 +314,11 @@ document.addEventListener("openkait-activity", () => {
 });
 refreshJobs();
 setInterval(() => refreshJobs(), 3000);
+
+
+function updateStarterPreview() {
+  const id = document.querySelector('input[name="starter"]:checked').value;
+  element("try-starter").textContent = "Try " + templates[id][0];
+}
+element("first-run-starters").addEventListener("change", updateStarterPreview);
+updateStarterPreview();

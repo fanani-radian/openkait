@@ -60,7 +60,8 @@ let railFilter = "all";
 
 function showView(view) {
   activeView = view;
-  for (const name of ["inbox", "chat", "jobs", "routines"]) {
+  document.body.dataset.view = view;
+  for (const name of ["inbox", "chat", "jobs", "routines", "first-run"]) {
     element("view-" + name).hidden = name !== view;
   }
   for (const button of element("section-nav").querySelectorAll("[data-view]")) {
@@ -147,7 +148,7 @@ function renderThreads() {
     button.addEventListener("click", () => {
       showView("chat");
       if (current) {
-        element(runStatus === "Needs approval" ? "review-tool" : busy ? "status" : "message").focus();
+        element(runStatus === "Needs approval" ? "tool-heading" : busy ? "status" : "message").focus();
       } else {
         changeWorkspace(selectThread(workspace, thread));
       }
@@ -223,7 +224,7 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat", "chat-agents", "theme-toggle", "skip-first-run", "try-starter"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
@@ -257,6 +258,10 @@ function renderMessages(messages) {
   element("welcome").hidden = messages.length > 0;
   element("folder-shortcut").hidden = messages.length === 0;
   for (const message of messages) {
+    if (message.receipt) {
+      list.append(renderReceipt(message.receipt));
+      continue;
+    }
     const card = document.createElement("article");
     card.className = message.role;
     const name = document.createElement("strong");
@@ -264,8 +269,58 @@ function renderMessages(messages) {
     card.append(name, document.createTextNode(message.content));
     list.append(card);
   }
-  list.scrollTop = list.scrollHeight;
+  const log = element("chat-log");
+  log.scrollTop = log.scrollHeight;
 }
+
+function renderReceipt(receipt) {
+  const card = document.createElement("article");
+  card.className = "tool-receipt";
+  const title = document.createElement("h3");
+  title.textContent = receipt.copied + (receipt.copied === 1 ? " PDF copied" : " PDFs copied") + " · " + receipt.skipped + " skipped";
+  if (receipt.failed) title.textContent += " · " + receipt.failed + " could not be copied";
+  const safety = document.createElement("p");
+  safety.textContent = "Originals untouched";
+  const header = document.createElement("header");
+  const actions = document.createElement("div");
+  actions.className = "receipt-actions";
+  const routine = document.createElement("button");
+  routine.type = "button";
+  routine.textContent = "Set up a daily routine";
+  routine.addEventListener("click", async () => {
+    await openJobs("pdfs");
+    element("job-cadence").querySelector('[data-cadence="daily"]').focus();
+  });
+  actions.append(routine);
+  header.append(title, actions);
+  card.append(header, safety);
+  if (receipt.files.length) {
+    const files = document.createElement("ul");
+    files.className = "receipt-files";
+    for (const file of receipt.files) {
+      const entry = document.createElement("li");
+      entry.textContent = file;
+      files.append(entry);
+    }
+    card.append(files);
+  }
+  if (canPickFolders && receipt.output_id) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Open folder";
+    open.addEventListener("click", () => {
+      window.ipc.postMessage(JSON.stringify({
+        command: "open_receipt_folder", token, id: receipt.output_id,
+      }));
+    });
+    actions.append(open);
+  }
+  return card;
+}
+
+window.addEventListener("openkait-receipt-folder", (event) => {
+  if (!event.detail) status("The archive folder could not be opened. It may have moved.");
+});
 
 function openEditor(profile) {
   editing = profile;
@@ -374,7 +429,7 @@ async function readChat(response, onText, onReceipt) {
           completed = true;
           break;
         }
-        if (event.report || event.receipt) onReceipt(event.report, event.receipt);
+        if (event.report || event.receipt) onReceipt(event.report, event.receipt, event.output_id);
         const text = event.text ?? event.choices?.[0]?.delta?.content;
         if (typeof text === "string" && text) onText(text);
       }
@@ -410,12 +465,16 @@ element("composer").addEventListener("submit", async (event) => {
     answer += text;
     renderMessages([...messages, { role: "assistant", content: answer }]);
   };
-  const onReceipt = (report, message) => {
+  const onReceipt = (report, message, output_id) => {
     hasToolReceipt = true;
-    const content = report
-      ? [summarizeFolders(report), "Saved to " + report.paths.output, ...report.examples, ...report.errors].join("\n")
-      : message;
-    messages.push({ role: "assistant", content, local_only: true });
+    const receipt = report ? {
+      copied: report.copied, skipped: report.skipped, failed: report.failed,
+      files: report.examples, output_id,
+    } : undefined;
+    messages.push({
+      role: "assistant", content: report ? summarizeFolders(report) : message,
+      local_only: true, receipt,
+    });
     renderMessages(messages);
   };
   runStatus = "Running";
@@ -475,33 +534,48 @@ element("composer").addEventListener("submit", async (event) => {
   }
 });
 
+const chatLog = element("chat-log");
+new ResizeObserver(() => {
+  if (!element("tool-approval").hidden) chatLog.scrollTop = chatLog.scrollHeight;
+}).observe(chatLog);
+
 let approveTool;
 function confirmTool() {
   runStatus = "Needs approval";
   renderThreads();
   element("tool-approval").hidden = false;
-  element("review-tool").focus();
+  if (canPickFolders && !folderBusy) refreshFolders();
+  const log = element("chat-log");
+  log.scrollTop = log.scrollHeight;
+  element("tool-heading").focus();
   return new Promise((resolve) => { approveTool = resolve; });
 }
 
 function answerTool(decision) {
   const resolve = approveTool;
+  if (!resolve) return;
   approveTool = undefined;
   element("tool-approval").hidden = true;
   runStatus = "Running";
   renderThreads();
-  if (element("folder-demo").open) element("folder-demo").close();
   resolve(decision);
 }
 
-element("review-tool").addEventListener("click", () => openFolders(true));
+element("review-tool").addEventListener("click", () => answerTool({ action: "sample" }));
+element("approve-tool").addEventListener("click", () => answerTool({ action: "organize", paths: folderPaths }));
 element("decline-tool").addEventListener("click", () => answerTool({ action: "decline" }));
 
 async function initialize() {
   setBusy(true);
   try {
     const response = await api("/api/workspace");
-    workspace = upgradeChats((await response.json()) || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
+    const saved = await response.json();
+    workspace = upgradeChats(saved || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
+    if (!saved) {
+      const hasRun = await api("/api/jobs").then((response) => response.json())
+        .then(({ runs }) => runs.length > 0).catch(() => false);
+      if (!hasRun) showView("first-run");
+    }
     applyTheme(workspace.theme === "dark");
     if (workspace.model_connection) {
       element("base").value = workspace.model_connection.base_url;
@@ -524,6 +598,7 @@ function setFolderBusy(value) {
   folderBusy = value;
   element("folder-sample").disabled = value;
   element("folder-run").disabled = value || !folderPaths.source || !folderPaths.output;
+  element("approve-tool").disabled = value || !folderPaths.source || !folderPaths.output;
   for (const button of document.querySelectorAll("[data-pick]")) {
     button.disabled = value;
   }
@@ -538,20 +613,22 @@ async function refreshFolders() {
     folderPaths = await (await api("/api/folders")).json();
     element("folder-source").textContent = folderPaths.source || "Choose your input folder";
     element("folder-output").textContent = folderPaths.output || "Choose where to save copies";
+    for (const slot of ["source", "output"]) {
+      const choice = element("tool-" + slot);
+      choice.textContent = folderPaths[slot] ? folderPaths[slot].split(/[\\/]/).filter(Boolean).at(-1) : "Choose a folder";
+      choice.title = folderPaths[slot] || "";
+    }
   } catch (error) {
     folderStatus(error.message);
+    element("tool-feedback").textContent = error.message;
   } finally {
     setFolderBusy(false);
   }
 }
 
-let folderApproval = false;
-function openFolders(forApproval = false) {
-  folderApproval = forApproval;
+function openFolders() {
   folderStatus("");
   element("folder-result").hidden = true;
-  element("folder-sample").textContent = forApproval ? "Run with sample files" : "Try with sample files";
-  element("folder-run").textContent = forApproval ? "Run with selected folders" : "Organize my PDFs";
   element("folder-demo").showModal();
   if (canPickFolders && !folderBusy) {
     setFolderBusy(true);
@@ -563,11 +640,14 @@ for (const id of ["show-folders", "folder-shortcut"]) {
 }
 if (canPickFolders) {
   element("folder-options").hidden = false;
+  element("tool-folders").hidden = false;
+  element("approve-tool").hidden = false;
   element("folder-run").hidden = false;
   for (const button of document.querySelectorAll("[data-pick]")) {
     button.addEventListener("click", () => {
       setFolderBusy(true);
       folderStatus("");
+      element("tool-feedback").textContent = "";
       element("folder-result").hidden = true;
       window.ipc.postMessage(JSON.stringify({ command: "pick_folder", token, slot: button.dataset.pick }));
     });
@@ -594,10 +674,6 @@ function summarizeFolders(report) {
 }
 
 async function organize(sample) {
-  if (folderApproval) {
-    answerTool(sample ? { action: "sample" } : { action: "organize", paths: folderPaths });
-    return;
-  }
   setFolderBusy(true);
   folderStatus(sample ? "Creating and organizing sample PDFs…" : "Organizing PDFs…");
   element("folder-result").hidden = true;
@@ -618,3 +694,31 @@ async function organize(sample) {
 
 element("folder-sample").addEventListener("click", () => organize(true));
 element("folder-run").addEventListener("click", () => organize(false));
+
+
+async function finishFirstRun(starter) {
+  if (!workspace || busy) return;
+  const feedback = element("welcome-feedback");
+  setBusy(true);
+  feedback.textContent = "";
+  try {
+    await save();
+    if (starter) {
+      await openJobs(starter);
+      await tryJob(starter);
+      element("job-history").scrollIntoView({ block: "nearest" });
+    } else {
+      showView("chat");
+    }
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    setBusy(false);
+    if (activeView === "chat") element("message").focus();
+  }
+}
+
+element("skip-first-run").addEventListener("click", () => finishFirstRun());
+element("try-starter").addEventListener("click", () => {
+  finishFirstRun(document.querySelector('input[name="starter"]:checked').value);
+});
