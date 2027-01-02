@@ -18,6 +18,133 @@ let busy = false;
 let editing;
 const active = () => workspace.profiles.find((profile) => profile.id === workspace.active);
 
+const currentThread = () => workspace.threads.find((thread) => thread.id === workspace.active_thread);
+let runStatus = "";
+let runTitle = "";
+
+function newThread(profileId, messages = []) {
+  return { id: crypto.randomUUID(), profile_id: profileId, messages };
+}
+
+function selectThread(draft, thread) {
+  return { ...draft, active: thread.profile_id, active_thread: thread.id };
+}
+
+function withThreadFor(draft, profileId) {
+  const saved = draft.threads.find((thread) => thread.profile_id === profileId);
+  if (saved) return selectThread(draft, saved);
+  const thread = newThread(profileId);
+  return selectThread({ ...draft, threads: [thread, ...draft.threads] }, thread);
+}
+
+function upgradeChats(saved) {
+  if (saved.threads?.length) return saved;
+  const threads = saved.profiles.filter((profile) => profile.messages.length)
+    .map((profile) => newThread(profile.id, profile.messages));
+  const profiles = saved.profiles.map((profile) => ({ ...profile, messages: [] }));
+  return withThreadFor({ ...saved, profiles, threads }, saved.active);
+}
+
+function titleFor(thread) {
+  const first = thread.messages.find((message) => message.role === "user");
+  return first?.content.trim().replace(/\s+/g, " ") || "New chat";
+}
+
+function closeSidebar() {
+  element("activity").classList.remove("is-open");
+  element("show-activity").setAttribute("aria-expanded", "false");
+}
+
+function renderThreads() {
+  const list = element("thread-list");
+  list.replaceChildren();
+  if (!workspace) return;
+  const query = element("chat-search").value.trim().toLowerCase();
+  const activeThread = currentThread();
+  const items = runStatus ? [activeThread, ...workspace.threads.filter((thread) => thread !== activeThread)] : workspace.threads;
+  for (const thread of items) {
+    const profile = workspace.profiles.find((item) => item.id === thread.profile_id);
+    const current = thread === activeThread;
+    const title = (current && runTitle) || titleFor(thread);
+    if (query && ![title, profile.name].some((value) => value.toLowerCase().includes(query)) && !(current && runStatus)) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "thread-row";
+    button.setAttribute("aria-current", String(current));
+    button.disabled = busy && !current;
+    const label = document.createElement("span");
+    label.className = "thread-title";
+    label.textContent = title;
+    const info = document.createElement("span");
+    info.className = "thread-meta";
+    const name = document.createElement("span");
+    name.textContent = profile.name;
+    info.append(name);
+    const state = (current && runStatus) || (thread.messages.length ? "Done" : "");
+    if (state) {
+      const badge = document.createElement("span");
+      badge.className = "thread-state";
+      badge.dataset.state = state;
+      badge.textContent = state;
+      info.append(badge);
+    }
+    button.append(label, info);
+    button.addEventListener("click", () => {
+      closeSidebar();
+      if (current) {
+        element(runStatus === "Needs approval" ? "review-tool" : busy ? "status" : "message").focus();
+      } else {
+        changeWorkspace(selectThread(workspace, thread));
+      }
+    });
+    list.append(button);
+  }
+  if (!list.childElementCount) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No matching chats.";
+    list.append(empty);
+  }
+}
+
+async function changeWorkspace(next) {
+  const previous = workspace;
+  workspace = next;
+  setBusy(true);
+  status("");
+  try {
+    await save();
+    element("message").value = "";
+    if (element("agents").open) element("agents").close();
+  } catch (error) {
+    workspace = previous;
+    status(error.message);
+  } finally {
+    setBusy(false);
+    render();
+    element("message").focus();
+  }
+}
+
+element("chat-search").addEventListener("input", renderThreads);
+element("show-activity").addEventListener("click", () => {
+  const opened = element("activity").classList.toggle("is-open");
+  element("show-activity").setAttribute("aria-expanded", String(opened));
+  if (opened) element("chat-search").focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && element("activity").classList.contains("is-open") && !document.querySelector("dialog[open]")) {
+    closeSidebar();
+    element("show-activity").focus();
+  }
+});
+element("new-chat").addEventListener("click", () => {
+  const thread = newThread(workspace.active);
+  element("chat-search").value = "";
+  closeSidebar();
+  changeWorkspace(selectThread({ ...workspace, threads: [thread, ...workspace.threads] }, thread));
+});
+
 async function api(path, method = "GET", body) {
   const response = await fetch(path, {
     method,
@@ -44,12 +171,13 @@ const status = (message) => { element("status").textContent = message; };
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat"]) {
+  for (const id of ["edit", "new", "send", "message", "show-agents", "show-model", "show-chat", "new-chat"]) {
     element(id).disabled = value;
   }
   for (const button of element("profiles").querySelectorAll("button")) {
     button.disabled = value;
   }
+  renderThreads();
 }
 
 function render() {
@@ -61,26 +189,14 @@ function render() {
     button.textContent = profile.name;
     button.setAttribute("aria-current", String(profile.id === workspace.active));
     button.disabled = busy;
-    button.addEventListener("click", async () => {
-      if (profile.id === workspace.active) return;
-      const before = workspace.active;
-      workspace.active = profile.id;
-      setBusy(true);
-      status("");
-      try {
-        await save();
-        element("agents").close();
-      } catch (error) {
-        workspace.active = before;
-        status(error.message);
-      } finally {
-        setBusy(false);
-        render();
-      }
+    button.addEventListener("click", () => {
+      if (profile.id === workspace.active) element("agents").close();
+      else changeWorkspace(withThreadFor(workspace, profile.id));
     });
     element("profiles").append(button);
   }
-  renderMessages(active().messages);
+  renderThreads();
+  renderMessages(currentThread().messages);
 }
 
 function renderMessages(messages) {
@@ -157,11 +273,12 @@ element("profile-form").addEventListener("submit", async (event) => {
   const profile = { id: crypto.randomUUID(), messages: [], ...editing, name, instruction };
   workspace = {
     ...previous,
-    active: profile.id,
+
     profiles: editing
       ? workspace.profiles.map((item) => item.id === profile.id ? profile : item)
       : [...workspace.profiles, profile],
   };
+  workspace = withThreadFor(workspace, profile.id);
   element("editor").close();
   setBusy(true);
   status("");
@@ -228,7 +345,8 @@ element("composer").addEventListener("submit", async (event) => {
     return;
   }
   const profile = active();
-  const messages = [...profile.messages, { role: "user", content }];
+  const thread = currentThread();
+  const messages = [...thread.messages, { role: "user", content }];
   let answer = "";
   let hasToolReceipt = false;
   const addReply = () => {
@@ -247,6 +365,8 @@ element("composer").addEventListener("submit", async (event) => {
     messages.push({ role: "assistant", content, local_only: true });
     renderMessages(messages);
   };
+  runStatus = "Running";
+  runTitle = thread.messages.length ? titleFor(thread) : content.replace(/\s+/g, " ");
   setBusy(true);
   status("Generating…");
   renderMessages(messages);
@@ -285,15 +405,18 @@ element("composer").addEventListener("submit", async (event) => {
     if (hasToolReceipt) {
       await persistChat().catch(() => {});
     }
-    renderMessages(profile.messages);
+    renderMessages(thread.messages);
     status(error.message);
   } finally {
+    runStatus = "";
+    runTitle = "";
     setBusy(false);
     input.focus();
   }
 
   async function persistChat() {
-    profile.messages = messages;
+    thread.messages = messages;
+    workspace.threads = [thread, ...workspace.threads.filter((item) => item !== thread)];
     input.value = "";
     await save();
   }
@@ -301,6 +424,8 @@ element("composer").addEventListener("submit", async (event) => {
 
 let approveTool;
 function confirmTool() {
+  runStatus = "Needs approval";
+  renderThreads();
   element("tool-approval").hidden = false;
   element("review-tool").focus();
   return new Promise((resolve) => { approveTool = resolve; });
@@ -310,6 +435,8 @@ function answerTool(decision) {
   const resolve = approveTool;
   approveTool = undefined;
   element("tool-approval").hidden = true;
+  runStatus = "Running";
+  renderThreads();
   if (element("folder-demo").open) element("folder-demo").close();
   resolve(decision);
 }
@@ -321,7 +448,7 @@ async function initialize() {
   setBusy(true);
   try {
     const response = await api("/api/workspace");
-    workspace = (await response.json()) || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] };
+    workspace = upgradeChats((await response.json()) || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
     if (workspace.model_connection) {
       element("base").value = workspace.model_connection.base_url;
       element("model").value = workspace.model_connection.model;
