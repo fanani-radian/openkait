@@ -21,6 +21,8 @@ use std::{
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+use crate::jagaapps;
+
 #[derive(Clone)]
 pub(crate) struct App {
     session: String,
@@ -29,6 +31,7 @@ pub(crate) struct App {
     pub(crate) pending: agent::PendingRuns,
     pub(crate) db: Arc<Mutex<Connection>>,
     pub(crate) client: reqwest::Client,
+    pub(crate) jagaapps: jagaapps::JagaApps,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -139,6 +142,14 @@ pub async fn start(
     path: PathBuf,
     folders: Folders,
 ) -> Result<(TcpListener, Router, String), Box<dyn Error + Send + Sync>> {
+    start_with_jaga(path, folders, jagaapps::JagaApps::load()?).await
+}
+
+pub(crate) async fn start_with_jaga(
+    path: PathBuf,
+    folders: Folders,
+    jagaapps: jagaapps::JagaApps,
+) -> Result<(TcpListener, Router, String), Box<dyn Error + Send + Sync>> {
     let mut db = Connection::open(&path)?;
     db.execute_batch(
         "PRAGMA busy_timeout = 5000;
@@ -156,6 +167,7 @@ pub async fn start(
         session: Uuid::new_v4().to_string(),
         folders,
         pending: Default::default(),
+        jagaapps,
         demo_dir: path.with_file_name("Folder Demo"),
         db: Arc::new(Mutex::new(db)),
         client: reqwest::Client::builder()
@@ -176,6 +188,18 @@ pub async fn start(
         .route("/api/job-runs/{id}/approve", post(jobs::approve))
         .route("/api/agent", post(agent::start))
         .route("/api/agent/{id}", post(agent::decide))
+        .route("/api/jagaapps", get(jagaapps::settings))
+        .route("/api/jagaapps/chat", post(agent::start_jaga))
+        .route("/api/jagaapps/history/{outlet}", get(jagaapps::history))
+        .route("/api/jagaapps/demo/chat", post(jagaapps::demo_chat))
+        .route(
+            "/api/jagaapps/approvals/{outlet}/{id}",
+            get(jagaapps::approval_status),
+        )
+        .route(
+            "/api/jagaapps/demo/approvals/{id}",
+            post(jagaapps::demo_decision),
+        )
         .route("/api/folders", get(folder_paths).post(organize_folders))
         .route("/api/folders/sample", post(sample_folders))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorize));
@@ -208,6 +232,24 @@ pub async fn start(
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     include_str!("../ui/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/jagaapps.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../ui/jagaapps.css"),
+                )
+            }),
+        )
+        .route(
+            "/jagaapps.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/jagaapps.js"),
                 )
             }),
         )

@@ -1,5 +1,6 @@
 use crate::{
     folders::{self, Paths},
+    jagaapps::{self, Outlet, Tool},
     server::{ApiError, App, Chat, provider},
 };
 use axum::{
@@ -35,6 +36,7 @@ struct Run {
     model: String,
     messages: Vec<Value>,
     rounds: u8,
+    jaga_outlet: Option<Outlet>,
 }
 
 struct Proposal {
@@ -69,11 +71,45 @@ pub(crate) async fn start(
         model,
         messages,
         rounds: 0,
+        jaga_outlet: None,
     };
+    run_agent(app, run, key).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JagaChat {
+    outlet: String,
+    #[serde(flatten)]
+    chat: Chat,
+}
+
+pub(crate) async fn start_jaga(
+    State(app): State<App>,
+    Json(request): Json<JagaChat>,
+) -> Result<Response, ApiError> {
+    let outlet = app.jagaapps.outlet(&request.outlet)?.clone();
+    let key = request.chat.api_key.clone();
+    let (endpoint, model, messages) = request.chat.into_request()?;
+    let run = Run {
+        endpoint,
+        model,
+        messages,
+        rounds: 0,
+        jaga_outlet: Some(outlet),
+    };
+    run_agent(app, run, key).await
+}
+
+async fn run_agent(app: App, run: Run, key: String) -> Result<Response, ApiError> {
     let upstream = request(&app, &run, &key).await?;
     let (sender, receiver) = mpsc::channel(16);
     tokio::spawn(async move {
-        if let Err(error) = stream_turn(&app, run, upstream, &sender).await {
+        let result = if run.jaga_outlet.is_some() {
+            stream_jaga(&app, run, upstream, &key, &sender).await
+        } else {
+            stream_turn(&app, run, upstream, &sender).await
+        };
+        if let Err(error) = result {
             emit(&sender, json!({"error": error})).await;
         }
     });
@@ -138,7 +174,9 @@ async fn request(app: &App, run: &Run, key: &str) -> Result<reqwest::Response, A
     let mut body = json!({
         "model": run.model, "messages": run.messages, "stream": true
     });
-    if run.rounds < MAX_TOOL_ROUNDS {
+    if run.rounds < MAX_TOOL_ROUNDS && run.jaga_outlet.is_some() {
+        body["tools"] = json!(jagaapps::definitions());
+    } else if run.rounds < MAX_TOOL_ROUNDS {
         body["tools"] = json!([{"type":"function", "function":{
             "name": TOOL,
             "description": "Request permission to copy PDFs into folders grouped by modification month. Use when asked to organize PDFs. The user selects source, destination or sample files locally.",
@@ -155,12 +193,10 @@ struct ToolCall {
     arguments: String,
 }
 
-async fn stream_turn(
-    app: &App,
-    mut run: Run,
+async fn read_turn(
     upstream: reqwest::Response,
     sender: &Events,
-) -> Result<(), AgentError> {
+) -> Result<Option<(String, ToolCall)>, AgentError> {
     let mut stream = upstream.bytes_stream().eventsource();
     let mut content = String::new();
     let mut call = ToolCall::default();
@@ -183,7 +219,7 @@ async fn stream_turn(
                 return Err("The model reply exceeded the size limit.");
             }
             if !emit(sender, json!({"text": text})).await {
-                return Ok(());
+                return Ok(None);
             }
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
@@ -211,6 +247,68 @@ async fn stream_turn(
     if !completed {
         return Err("The stream ended before the provider finished.");
     }
+    Ok(Some((content, call)))
+}
+
+async fn stream_jaga(
+    app: &App,
+    mut run: Run,
+    mut upstream: reqwest::Response,
+    key: &str,
+    sender: &Events,
+) -> Result<(), AgentError> {
+    let outlet = run.jaga_outlet.clone().expect("JagaApps outlet");
+    while let Some((content, call)) = read_turn(upstream, sender).await? {
+        if call.id.is_empty() && call.name.is_empty() {
+            emit(sender, json!({"done": true})).await;
+            return Ok(());
+        }
+        let tool = Tool::named(&call.name)
+            .filter(|_| !call.id.is_empty() && run.rounds < MAX_TOOL_ROUNDS)
+            .ok_or("Model meminta tindakan JagaApps yang tidak tersedia.")?;
+        let arguments = serde_json::from_str(&call.arguments)
+            .map_err(|_| "Isian tindakan JagaApps dari model belum lengkap.")?;
+        let card = outlet
+            .call(&app.client, tool, arguments, Uuid::new_v4())
+            .await
+            .map_err(|(_, message)| message)?;
+        if !emit(sender, json!({"jaga_result": card})).await {
+            return Ok(());
+        }
+        // The server owns approval. End the turn so the model cannot act on it or
+        // repeat a write while the owner reviews the request.
+        if card.approval.is_some() || tool.is_write() {
+            emit(sender, json!({"done": true})).await;
+            return Ok(());
+        }
+        run.messages.push(json!({
+            "role": "assistant", "content": if content.is_empty() { Value::Null } else { json!(content) },
+            "tool_calls": [{"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.arguments}}]
+        }));
+        let mut observation = card.data.to_string();
+        if observation.len() > 24_000 {
+            observation =
+                json!({"message":"Hasil terlalu banyak. Persempit pencarian."}).to_string();
+        }
+        run.messages
+            .push(json!({"role":"tool","tool_call_id":call.id,"content":observation}));
+        run.rounds += 1;
+        upstream = request(app, &run, key)
+            .await
+            .map_err(|(_, message)| message)?;
+    }
+    Ok(())
+}
+
+async fn stream_turn(
+    app: &App,
+    mut run: Run,
+    upstream: reqwest::Response,
+    sender: &Events,
+) -> Result<(), AgentError> {
+    let Some((content, call)) = read_turn(upstream, sender).await? else {
+        return Ok(());
+    };
     if call.id.is_empty() && call.name.is_empty() {
         emit(sender, json!({"done": true})).await;
         return Ok(());

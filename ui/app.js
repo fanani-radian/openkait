@@ -63,6 +63,7 @@ function showView(view) {
   for (const name of ["inbox", "chat", "jobs", "routines", "first-run"]) {
     element("view-" + name).hidden = name !== view;
   }
+  element("view-jagaapps").hidden = view !== "jagaapps";
   for (const button of document.querySelectorAll("[data-workspace-nav] [data-view]")) {
     if (button.dataset.view === view) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -462,7 +463,7 @@ element("profile-form").addEventListener("submit", async (event) => {
   }
 });
 
-async function readChat(response, onText, onReceipt) {
+async function readChat(response, onText, onReceipt, onJagaResult) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -486,6 +487,7 @@ async function readChat(response, onText, onReceipt) {
         const event = JSON.parse(data);
         if (event.error) throw new Error(typeof event.error === "string" ? event.error : "The provider returned an error during generation.");
         if (event.approval) return event.approval;
+        if (event.jaga_result) onJagaResult?.(event.jaga_result);
         if (event.done) {
           completed = true;
           break;
@@ -626,13 +628,19 @@ element("review-tool").addEventListener("click", () => answerTool({ action: "sam
 element("approve-tool").addEventListener("click", () => answerTool({ action: "organize", paths: folderPaths }));
 element("decline-tool").addEventListener("click", () => answerTool({ action: "decline" }));
 
+const jagaSettings = api("/api/jagaapps")
+  .then((response) => response.json())
+  .catch(() => ({ outlets: [], demo: false }));
+
 async function initialize() {
   setBusy(true);
   try {
     const response = await api("/api/workspace");
     const saved = await response.json();
     workspace = upgradeChats(saved || { revision: 0, active: defaultProfile.id, profiles: [defaultProfile] });
-    if (!saved) {
+    if ((await jagaSettings).demo) {
+      showView("jagaapps");
+    } else if (!saved) {
       const hasRun = await api("/api/jobs").then((response) => response.json())
         .then(({ runs }) => runs.length > 0).catch(() => false);
       if (!hasRun) showView("first-run");

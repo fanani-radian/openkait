@@ -1,0 +1,14 @@
+#view-jagaapps .stage-content { display: grid; gap: 12px; }
+#jaga-outlet { width: max-content; max-width: 100%; }
+#jaga-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+#jaga-composer label { grid-column: 1 / -1; }
+#jaga-message { width: 100%; }
+#jaga-messages article { padding: 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+#jaga-messages article p { white-space: pre-wrap; }
+#jaga-messages .jaga-approval { background: var(--amber-bg); border-color: var(--amber-border); }
+#jaga-messages details { margin-top: 6px; }
+#jaga-messages pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.jaga-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#jaga-history { padding-inline-start: 20px; overflow-wrap: anywhere; }
+#jaga-history li + li { margin-top: 5px; }
+#jaga-status:empty, #jaga-history-status:empty { display: none; }
